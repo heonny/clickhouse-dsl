@@ -19,10 +19,15 @@ def centralManualUploadUrl = "https://ossrh-staging-api.central.sonatype.com/man
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
+        languageVersion = JavaLanguageVersion.of(25)
     }
     withSourcesJar()
     withJavadocJar()
+}
+
+// Published artifact keeps the Java 17+ baseline promised in README.md and projectDescription.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
 }
 
 repositories {
@@ -32,6 +37,7 @@ repositories {
 dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testImplementation 'org.assertj:assertj-core:3.25.3'
 }
 
@@ -41,7 +47,7 @@ tasks.withType(Test).configureEach {
 }
 
 jacoco {
-    toolVersion = '0.8.12'
+    toolVersion = '0.8.16'
 }
 
 jacocoTestReport {

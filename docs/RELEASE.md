@@ -74,7 +74,7 @@ git push origin v0.1.5
 
 - [`../.github/workflows/release.yml`](../.github/workflows/release.yml)은 `v*` tag push만 감지한다.
 - workflow는 아래 순서로 동작한다.
-  1. JDK 17 설정
+  1. JDK 25 설정 (산출물은 `--release 17`로 컴파일)
   2. tag 버전과 project 버전 일치 여부 검증
   3. `./gradlew clean check`
   4. `./gradlew releaseToCentral`
