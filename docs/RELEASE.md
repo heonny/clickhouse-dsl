@@ -34,17 +34,17 @@
 
 ## 릴리즈 절차
 
-예시 버전이 `0.1.5` 인 경우:
+예시 버전이 `0.1.6` 인 경우:
 
 ```bash
 git checkout main
 git pull --ff-only origin main
 ```
 
-[`../build.gradle`](../build.gradle)의 버전을 `0.1.5`로 올린 뒤:
+[`../build.gradle`](../build.gradle)의 버전을 `0.1.6`로 올린 뒤:
 
 ```bash
-rg -n "0\\.1\\.4|0\\.1\\.5" README.md README.en.md docs build.gradle .github
+rg -n "0\\.1\\.5|0\\.1\\.6" README.md README.en.md docs build.gradle .github
 ```
 
 위 검색 결과를 보고 아래를 모두 확인한다.
@@ -57,10 +57,10 @@ rg -n "0\\.1\\.4|0\\.1\\.5" README.md README.en.md docs build.gradle .github
 ./gradlew clean check
 ./gradlew publishToMavenLocal
 git add build.gradle README.md README.en.md docs
-git commit -m "chore: 0.1.5 릴리즈 준비"
-git tag v0.1.5
+git commit -m "chore: 0.1.6 릴리즈 준비"
+git tag v0.1.6
 git push origin main
-git push origin v0.1.5
+git push origin v0.1.6
 ```
 
 주의:

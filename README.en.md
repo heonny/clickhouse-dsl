@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://codecov.io/gh/heonny/clickhouse-dsl/graph/badge.svg" alt="coverage" />
   <img src="https://github.com/heonny/clickhouse-dsl/actions/workflows/ci.yml/badge.svg?branch=main" alt="tests" />
-  <img src="https://img.shields.io/maven-central/v/io.github.heonny/clickhouse-dsl?label=maven" alt="Maven Central version" />
+  <a href="https://mvnrepository.com/artifact/io.github.heonny/clickhouse-dsl"><img src="https://badges.mvnrepository.com/badge/io.github.heonny/clickhouse-dsl/badge.svg?label=MvnRepository" alt="MvnRepository" /></a>
   <img src="https://img.shields.io/badge/java-17%2B-007396" alt="Java 17+" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-informational" alt="license" />
 </p>
@@ -36,7 +36,7 @@
 <dependency>
     <groupId>io.github.heonny</groupId>
     <artifactId>clickhouse-dsl</artifactId>
-    <version>0.1.5</version>
+    <version>0.1.6</version>
 </dependency>
 ```
 
@@ -60,7 +60,7 @@ Gradle:
 
 ```gradle
 dependencies {
-    implementation("io.github.heonny:clickhouse-dsl:0.1.5")
+    implementation("io.github.heonny:clickhouse-dsl:0.1.6")
 }
 ```
 
@@ -70,7 +70,7 @@ Maven:
 <dependency>
     <groupId>io.github.heonny</groupId>
     <artifactId>clickhouse-dsl</artifactId>
-    <version>0.1.5</version>
+    <version>0.1.6</version>
 </dependency>
 ```
 
