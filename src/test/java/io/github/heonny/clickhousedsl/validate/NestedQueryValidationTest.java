@@ -21,6 +21,7 @@ import io.github.heonny.clickhousedsl.model.Column;
 import io.github.heonny.clickhousedsl.model.Expression;
 import io.github.heonny.clickhousedsl.model.Expressions;
 import io.github.heonny.clickhousedsl.model.Query;
+import io.github.heonny.clickhousedsl.model.Setting;
 import io.github.heonny.clickhousedsl.model.Table;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -251,6 +252,30 @@ class NestedQueryValidationTest {
             .unionAll(branchWithCte).settings(maxThreads(2)).build();
 
         assertThat(analyzer.validate(query).errors()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"max_memory_usage", "max_execution_time", "max_result_rows", "result_overflow_mode"})
+    void rejectsSettingThatClickHouseDoesNotApplyInsideCte(String name) {
+        Query limited = select(ID).from(EVENTS).settings(maxThreads(1), Setting.of(name, 1)).build();
+        Query nested = select(ID).with(with("inner", limited)).from(EVENTS).build();
+
+        assertThatThrownBy(() -> renderValidated(select(ID).with(with("c", limited)).from(EVENTS).build()))
+            .isInstanceOf(QueryValidationException.class)
+            .hasMessageContaining("CTE_SETTING_NOT_APPLIED")
+            .hasMessageContaining("outermost query")
+            .hasMessageContaining("CTE c declares " + name);
+        assertThat(analyzer.validate(select(ID).from(EVENTS).unionAll(nested).build()).errors()).singleElement()
+            .extracting(ValidationError::detail).isEqualTo("UNION branch 1: CTE inner declares " + name + ".");
+        assertThat(analyzer.validate(limited).valid()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"max_rows_to_read", "max_rows_to_group_by", "max_block_size", "unknown_setting"})
+    void acceptsAppliedOrUnknownSettingInsideCte(String name) {
+        Query cte = select(ID).from(EVENTS).settings(Setting.of(name, 1)).build();
+
+        assertThat(analyzer.validate(select(ID).with(with("c", cte)).from(EVENTS).build()).errors()).isEmpty();
     }
 
     @Test

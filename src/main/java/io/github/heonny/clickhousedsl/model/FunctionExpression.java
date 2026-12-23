@@ -90,6 +90,24 @@ public final class FunctionExpression<T> implements Expression<T> {
     }
 
     /**
+     * Returns the function name.
+     *
+     * @return function name without parameters
+     */
+    public String name() {
+        return name;
+    }
+
+    /**
+     * Returns the parameters of a parametric aggregate, such as {@code 0.95} in {@code quantile(0.95)(x)}.
+     *
+     * @return ordered parameters, empty for other functions
+     */
+    public List<LiteralExpression<?>> parameters() {
+        return parameters;
+    }
+
+    /**
      * Returns the ordered function arguments.
      *
      * @return function arguments
@@ -169,7 +187,11 @@ public final class FunctionExpression<T> implements Expression<T> {
     private static String requirePlainName(String name) {
         Objects.requireNonNull(name, "name");
         if (!NAME_PATTERN.matcher(name).matches()) {
-            throw new IllegalArgumentException("Unsafe function name: " + name);
+            String hint = name.contains("(")
+                ? ". Pass the name without parentheses. For a parametric aggregate such as quantile(0.95)(x),"
+                    + " use aggregateFunction(\"quantile\", List.of(0.95), type, x)."
+                : "";
+            throw new IllegalArgumentException("Unsafe function name: " + name + hint);
         }
         return name;
     }

@@ -1,8 +1,12 @@
 package io.github.heonny.clickhousedsl.validate;
 
+import io.github.heonny.clickhousedsl.model.AggregateExpression;
+import io.github.heonny.clickhousedsl.model.AggregateStateExpression;
 import io.github.heonny.clickhousedsl.model.Expression;
+import io.github.heonny.clickhousedsl.model.FunctionExpression;
 import io.github.heonny.clickhousedsl.model.Join;
 import io.github.heonny.clickhousedsl.model.Query;
+import io.github.heonny.clickhousedsl.model.RenderContext;
 import io.github.heonny.clickhousedsl.model.SetOperation;
 import io.github.heonny.clickhousedsl.model.Setting;
 import io.github.heonny.clickhousedsl.model.WindowFunctionExpression;
@@ -25,12 +29,16 @@ import java.util.Set;
 /**
  * Applies semantic validation rules that are not fully expressible in the Java type system.
  *
- * <p>The analyzer is intentionally conservative. It catches high-value structural errors such as:
+ * <p>The analyzer is intentionally conservative. It rejects only queries that are certain to fail or to
+ * drop a declared limit, and leaves everything it cannot decide to the server. It catches high-value structural errors such as:
  *
  * <ul>
  *   <li>aggregate misuse without {@code GROUP BY}
  *   <li>join key type mismatch
- *   <li>{@code HAVING} without grouping
+ *   <li>{@code HAVING} on expressions that are not grouped
+ *   <li>one alias for two different expressions
+ *   <li>aggregate functions inside aggregate functions
+ *   <li>resource limits on a CTE, where ClickHouse does not apply them
  *   <li>{@code UNION} shape mismatch
  *   <li>{@code ARRAY JOIN} on non-array expressions
  *   <li>{@code SAMPLE} and {@code LIMIT} values outside their accepted range
@@ -50,6 +58,23 @@ public final class SemanticAnalyzer {
         Set.of(Boolean.class, Byte.class, Short.class, Integer.class, Float.class, Double.class),
         Set.of(LocalDate.class, LocalDateTime.class, OffsetDateTime.class, ZonedDateTime.class, Instant.class)
     );
+
+    /**
+     * Settings that ClickHouse 26.12 accepts inside a subquery without enforcing them there.
+     * {@code max_execution_time} stops some subqueries, but one that spends its time computing on a single
+     * block runs past the limit. Settings missing here are either enforced in a subquery or unknown, and pass.
+     */
+    static final Set<String> SETTINGS_NOT_APPLIED_IN_CTE = Set.of(
+        "max_memory_usage", "max_memory_usage_for_user", "max_temporary_data_on_disk_size_for_query",
+        "max_execution_time", "timeout_overflow_mode",
+        "max_result_rows", "max_result_bytes", "result_overflow_mode",
+        "max_temporary_columns", "max_temporary_non_const_columns", "max_ast_depth", "max_ast_elements",
+        "max_concurrent_queries_for_user", "max_concurrent_queries_for_all_users", "max_sessions_for_user",
+        "max_network_bandwidth_for_user", "max_network_bandwidth_for_all_users",
+        "query_plan_max_optimizations_to_apply"
+    );
+
+    private static final int MAX_DESCRIBED_SQL = 200;
 
     /**
      * Longest root-to-leaf path accepted in one expression tree. Matches ClickHouse's default
@@ -161,11 +186,16 @@ public final class SemanticAnalyzer {
 
     private void validateSemantics(Query query, ValidationResult result) {
         GroupingScope grouping = new GroupingScope(query);
-        validateAggregateUsage(query, grouping, result);
+        // What a conflicting alias stands for is undefined, so grouping rules cannot be checked with it.
+        if (validateAliases(query, grouping, result)) {
+            validateAggregateUsage(query, grouping, result);
+            validateHavingClause(query, grouping, result);
+        }
         validateFilterClauses(query, result);
         validateJoinKeys(query, result);
-        validateHavingClause(query, grouping, result);
+        validateNestedAggregates(query, result);
         validateSetOperations(query, result);
+        validateCteSettings(query, result);
         validateArrayJoinUsage(query, result);
         validateDuplicateSettings(query, result);
         validateSampleRatio(query, result);
@@ -173,16 +203,12 @@ public final class SemanticAnalyzer {
     }
 
     private void validateExpressionDepth(Query query, NodeBudget budget, ValidationResult result) {
-        validateExpressionDepth("SELECT", query.selections(), budget, result);
-        for (Join join : query.joins()) {
-            validateExpressionDepth("JOIN", List.of(join.leftKey(), join.rightKey()), budget, result);
-        }
-        validateExpressionDepth("ARRAY JOIN", query.arrayJoins(), budget, result);
-        validateExpressionDepth("PREWHERE", optional(query.prewhere()), budget, result);
-        validateExpressionDepth("WHERE", optional(query.where()), budget, result);
-        validateExpressionDepth("GROUP BY", query.groupBy(), budget, result);
-        validateExpressionDepth("HAVING", optional(query.having()), budget, result);
-        validateExpressionDepth("ORDER BY", ExpressionTree.sortExpressions(query.orderBy()), budget, result);
+        ExpressionTree.clausesOf(query).forEach((clause, expressions) ->
+            validateExpressionDepth(sqlName(clause), expressions, budget, result));
+    }
+
+    private static String sqlName(ValidationClause clause) {
+        return clause.name().replace('_', ' ');
     }
 
     private void validateExpressionDepth(
@@ -200,10 +226,6 @@ public final class SemanticAnalyzer {
                 return;
             }
         }
-    }
-
-    private static List<? extends Expression<?>> optional(Expression<?> expression) {
-        return expression == null ? List.of() : List.of(expression);
     }
 
     private void validateSampleRatio(Query query, ValidationResult result) {
@@ -259,7 +281,7 @@ public final class SemanticAnalyzer {
 
     private void validateAggregateUsage(Query query, GroupingScope grouping, ValidationResult result) {
         boolean grouped = !query.groupBy().isEmpty();
-        if (!grouped && query.selections().stream().noneMatch(this::containsAggregate)) {
+        if (!aggregates(query)) {
             return;
         }
         for (Expression<?> selection : query.selections()) {
@@ -273,12 +295,19 @@ public final class SemanticAnalyzer {
                 } else {
                     result.add(
                         ValidationCode.GROUP_BY_REQUIRED,
-                        "Found at least one aggregate selection and at least one plain selection in SELECT."
+                        "Found at least one aggregate in SELECT or HAVING and at least one plain selection in SELECT."
                     );
                 }
                 return;
             }
         }
+    }
+
+    /** Without aggregation HAVING filters plain rows and may read any column. */
+    private boolean aggregates(Query query) {
+        return !query.groupBy().isEmpty()
+            || query.selections().stream().anyMatch(this::containsAggregate)
+            || query.having() != null && containsAggregate(query.having());
     }
 
     private void validateJoinKeys(Query query, ValidationResult result) {
@@ -294,14 +323,6 @@ public final class SemanticAnalyzer {
     }
 
     private void validateHavingClause(Query query, GroupingScope grouping, ValidationResult result) {
-        if (query.having() != null && query.groupBy().isEmpty()) {
-            result.add(
-                ValidationCode.HAVING_REQUIRES_GROUP_BY,
-                "HAVING was provided without any GROUP BY expressions."
-            );
-            return;
-        }
-
         if (query.having() != null) {
             if (containsWindowFunction(query.having())) {
                 result.add(
@@ -310,11 +331,84 @@ public final class SemanticAnalyzer {
                 );
                 return;
             }
+            if (!aggregates(query)) {
+                return;
+            }
             Optional<Expression<?>> offendingExpression = grouping.findUngrouped(query.having());
             offendingExpression.ifPresent(expression -> result.add(
                 ValidationCode.HAVING_EXPRESSION_NOT_GROUPED,
                 "Plain HAVING expression type: " + expression.type().getSimpleName()
             ));
+        }
+    }
+
+    private static boolean validateAliases(Query query, GroupingScope grouping, ValidationResult result) {
+        AliasConflicts conflicts = new AliasConflicts(query, grouping);
+        Set<String> reported = new HashSet<>();
+        for (AliasRedefinition redefinition : grouping.redefinitions()) {
+            if (!reported.contains(redefinition.name()) && conflicts.conflicts(redefinition)) {
+                reported.add(redefinition.name());
+                result.add(
+                    ValidationCode.ALIAS_REDEFINED,
+                    "Alias " + redefinition.name()
+                        + " names " + describe(redefinition.first()) + " in " + sqlName(redefinition.firstClause())
+                        + " and " + describe(redefinition.second()) + " in " + sqlName(redefinition.secondClause()) + "."
+                );
+            }
+        }
+        return reported.isEmpty();
+    }
+
+    private static String describe(Expression<?> expression) {
+        String sql = String.valueOf(expression.render(new RenderContext()));
+        return sql.length() <= MAX_DESCRIBED_SQL ? sql : sql.substring(0, MAX_DESCRIBED_SQL) + "...";
+    }
+
+    private void validateNestedAggregates(Query query, ValidationResult result) {
+        ExpressionTree.clausesOf(query).forEach((clause, expressions) -> {
+            if (expressions.stream().anyMatch(expression -> containsNestedAggregate(expression, false))) {
+                result.add(
+                    ValidationCode.NESTED_AGGREGATE,
+                    sqlName(clause) + " contains an aggregate function inside another aggregate function."
+                );
+            }
+        });
+    }
+
+    private static boolean containsNestedAggregate(Expression<?> expression, boolean insideAggregate) {
+        boolean aggregate = isAggregateCall(expression);
+        if (aggregate && insideAggregate) {
+            return true;
+        }
+        // A window function runs after aggregation, so its arguments may aggregate once more.
+        boolean childrenInsideAggregate = aggregate
+            || insideAggregate && !(expression instanceof WindowFunctionExpression<?>);
+        for (Expression<?> child : ExpressionTree.renderedChildrenOf(expression)) {
+            if (containsNestedAggregate(child, childrenInsideAggregate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Goes by the function name, because {@code aggregateFunction} also accepts scalar and user-defined names. */
+    private static boolean isAggregateCall(Expression<?> expression) {
+        if (expression instanceof FunctionExpression<?> function) {
+            return BuiltInFunctions.isAggregate(function.name());
+        }
+        return expression instanceof AggregateExpression<?> || expression instanceof AggregateStateExpression<?>;
+    }
+
+    private void validateCteSettings(Query query, ValidationResult result) {
+        for (WithClause withClause : query.withClauses()) {
+            for (Setting setting : withClause.query().settings()) {
+                if (SETTINGS_NOT_APPLIED_IN_CTE.contains(setting.name().value())) {
+                    result.add(
+                        ValidationCode.CTE_SETTING_NOT_APPLIED,
+                        "CTE " + withClause.alias().value() + " declares " + setting.name().value() + "."
+                    );
+                }
+            }
         }
     }
 

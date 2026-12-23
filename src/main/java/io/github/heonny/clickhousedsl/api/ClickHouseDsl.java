@@ -10,11 +10,13 @@ import io.github.heonny.clickhousedsl.explain.ExplainType;
 import io.github.heonny.clickhousedsl.model.AggregateExpression;
 import io.github.heonny.clickhousedsl.model.AggregateStateExpression;
 import io.github.heonny.clickhousedsl.model.BinaryArithmeticExpression;
+import io.github.heonny.clickhousedsl.model.FunctionExpression;
 import io.github.heonny.clickhousedsl.model.Query;
 import io.github.heonny.clickhousedsl.model.RenderedQuery;
 import io.github.heonny.clickhousedsl.model.Setting;
 import io.github.heonny.clickhousedsl.model.Sort;
 import io.github.heonny.clickhousedsl.model.Table;
+import io.github.heonny.clickhousedsl.model.TypedNumberExpression;
 import io.github.heonny.clickhousedsl.model.WindowFunctionExpression;
 import io.github.heonny.clickhousedsl.model.WindowSpec;
 import io.github.heonny.clickhousedsl.model.WithClause;
@@ -23,6 +25,8 @@ import io.github.heonny.clickhousedsl.render.RenderOptions;
 import io.github.heonny.clickhousedsl.validate.SemanticAnalyzer;
 import io.github.heonny.clickhousedsl.validate.QueryValidationException;
 import io.github.heonny.clickhousedsl.validate.ValidationResult;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -97,6 +101,44 @@ public final class ClickHouseDsl {
     }
 
     /**
+     * Creates an exact {@code Decimal(precision, scale)} value.
+     *
+     * <p>Use it for a value with more digits than {@code Float64} holds. The rules of Decimal arithmetic
+     * apply to it, for example a quotient keeps the scale of the left operand.
+     *
+     * @param value exact value
+     * @param precision total number of digits, from 1 to 76
+     * @param scale number of fraction digits, from 0 to {@code precision}
+     * @return typed expression backed by a parameter
+     * @throws IllegalArgumentException if the type is not valid or cannot hold the value without rounding
+     */
+    public static TypedNumberExpression<BigDecimal> decimal(BigDecimal value, int precision, int scale) {
+        return TypedNumberExpression.decimal(value, precision, scale);
+    }
+
+    /**
+     * Creates an exact {@code Int256} value.
+     *
+     * @param value exact value
+     * @return typed expression backed by a parameter
+     * @throws IllegalArgumentException if the value does not fit {@code Int256}
+     */
+    public static TypedNumberExpression<BigInteger> int256(BigInteger value) {
+        return TypedNumberExpression.int256(value);
+    }
+
+    /**
+     * Creates an exact {@code UInt256} value.
+     *
+     * @param value exact value, zero or greater
+     * @return typed expression backed by a parameter
+     * @throws IllegalArgumentException if the value does not fit {@code UInt256}
+     */
+    public static TypedNumberExpression<BigInteger> uint256(BigInteger value) {
+        return TypedNumberExpression.uint256(value);
+    }
+
+    /**
      * Creates {@code count()}.
      *
      * @return aggregate expression representing {@code count()}
@@ -129,6 +171,10 @@ public final class ClickHouseDsl {
 
     /**
      * Creates {@code sumMerge(...)} from a previously created state expression.
+     *
+     * <p>{@code sumMerge(sumState(x))} nests two aggregates, which ClickHouse accepts only when the outer
+     * one is a window function. Otherwise compute the state in a CTE and merge its column with
+     * {@link #sumMerge(Expression, Class)}.
      *
      * @param expression aggregate state expression
      * @param <N> merged numeric value type
@@ -186,7 +232,10 @@ public final class ClickHouseDsl {
     /**
      * Creates a generic function call.
      *
-     * <p>Use this for ClickHouse functions that are not yet modeled as dedicated typed helpers.
+     * <p>Use this for ClickHouse functions that are not yet modeled as dedicated typed helpers. For an
+     * aggregate function use {@link #aggregateFunction(String, Class, Expression[])}. Semantic validation
+     * does not treat a call built here as an aggregate, so it cannot report a missing {@code GROUP BY}
+     * or an aggregate in {@code WHERE}, and those mistakes surface only on the server.
      *
      * @param name ClickHouse function name
      * @param type Java type of the function result
@@ -201,6 +250,9 @@ public final class ClickHouseDsl {
     /**
      * Creates a function expression explicitly marked as aggregate.
      *
+     * <p>For a parametric aggregate such as {@code quantile(0.95)(latency)} use
+     * {@link #aggregateFunction(String, List, Class, Expression[])}.
+     *
      * @param name ClickHouse aggregate function name
      * @param type Java type of the aggregate result
      * @param arguments function arguments
@@ -209,6 +261,26 @@ public final class ClickHouseDsl {
      */
     public static <T> io.github.heonny.clickhousedsl.model.FunctionExpression<T> aggregateFunction(String name, Class<T> type, Expression<?>... arguments) {
         return Expressions.aggregateFunction(name, type, arguments);
+    }
+
+    /**
+     * Creates a parametric aggregate call rendered as {@code name(parameters)(arguments)}.
+     *
+     * <p>For example, {@code aggregateFunction("quantile", List.of(0.95), Double.class, latency)}
+     * renders {@code quantile(0.95)(latency)}. Parameters render as inline literals and must be strings
+     * or numbers.
+     *
+     * @param name ClickHouse aggregate function name without parentheses
+     * @param parameters ordered function parameters, at least one
+     * @param type Java type of the aggregate result
+     * @param arguments function arguments
+     * @param <T> result type
+     * @return aggregate function expression
+     * @throws IllegalArgumentException if {@code name} is not a plain function name, or
+     *     {@code parameters} is empty or contains a value of an unsupported type
+     */
+    public static <T> FunctionExpression<T> aggregateFunction(String name, List<?> parameters, Class<T> type, Expression<?>... arguments) {
+        return FunctionExpression.parametricAggregate(name, parameters, type, arguments);
     }
 
     /**
@@ -247,7 +319,7 @@ public final class ClickHouseDsl {
     }
 
     /**
-     * Creates {@code rowNumber() OVER (...)}.
+     * Creates {@code row_number() OVER (...)}.
      *
      * @param windowSpec window specification
      * @return window function expression
@@ -283,6 +355,8 @@ public final class ClickHouseDsl {
 
     /**
      * Creates the {@code max_memory_usage} setting.
+     *
+     * <p>ClickHouse applies it only on the outermost query, so validation rejects it inside a CTE.
      *
      * @param bytes positive byte limit
      * @return setting object
@@ -448,7 +522,7 @@ public final class ClickHouseDsl {
     }
 
     /**
-     * Validates a query and throws a structured exception on the first invalid result set.
+     * Validates a query and throws one structured exception that lists every detected error.
      *
      * <p>This is useful at integration boundaries where callers want fail-fast behavior instead of
      * manually inspecting a {@link ValidationResult}.
@@ -508,7 +582,7 @@ public final class ClickHouseDsl {
         QueryStep from(Table table);
 
         /**
-         * Adds one or more CTE clauses.
+         * Adds one or more CTE clauses. Every UNION branch can read them, so this may follow a UNION.
          *
          * @param clauses CTE clauses
          * @return current query step
@@ -516,7 +590,9 @@ public final class ClickHouseDsl {
         QueryStep with(WithClause... clauses);
 
         /**
-         * Adds a ClickHouse {@code PREWHERE} predicate.
+         * Sets a ClickHouse {@code PREWHERE} predicate.
+         *
+         * <p>A later call replaces the earlier predicate. Combine predicates with {@link #allOf}.
          *
          * @param expression boolean predicate
          * @return current query step
@@ -524,7 +600,7 @@ public final class ClickHouseDsl {
         QueryStep prewhere(Expression<Boolean> expression);
 
         /**
-         * Adds a ClickHouse {@code PREWHERE} predicate when the expression is not {@code null}.
+         * Sets a ClickHouse {@code PREWHERE} predicate when the expression is not {@code null}.
          *
          * @param expression optional boolean predicate
          * @return current query step
@@ -534,7 +610,9 @@ public final class ClickHouseDsl {
         }
 
         /**
-         * Adds a {@code WHERE} predicate.
+         * Sets a {@code WHERE} predicate.
+         *
+         * <p>A later call replaces the earlier predicate. Combine predicates with {@link #allOf}.
          *
          * @param expression boolean predicate
          * @return current query step
@@ -542,7 +620,7 @@ public final class ClickHouseDsl {
         QueryStep where(Expression<Boolean> expression);
 
         /**
-         * Adds a {@code WHERE} predicate when the expression is not {@code null}.
+         * Sets a {@code WHERE} predicate when the expression is not {@code null}.
          *
          * @param expression optional boolean predicate
          * @return current query step
@@ -576,7 +654,9 @@ public final class ClickHouseDsl {
         QueryStep arrayJoin(Expression<?>... expressions);
 
         /**
-         * Adds a {@code SAMPLE} ratio.
+         * Sets a {@code SAMPLE} ratio.
+         *
+         * <p>A later call replaces the earlier value.
          *
          * @param ratio ratio in {@code (0, 1]}
          * @return current query step
@@ -600,7 +680,9 @@ public final class ClickHouseDsl {
         QueryStep orderBy(Sort... sorts);
 
         /**
-         * Adds a {@code LIMIT}.
+         * Sets a {@code LIMIT}.
+         *
+         * <p>A later call replaces the earlier value.
          *
          * @param limit positive row limit
          * @return current query step
@@ -608,7 +690,11 @@ public final class ClickHouseDsl {
         QueryStep limit(int limit);
 
         /**
-         * Adds ClickHouse {@code SETTINGS}.
+         * Adds ClickHouse {@code SETTINGS}, which apply to the whole query including every UNION branch.
+         *
+         * <p>Limits such as {@code max_memory_usage}, {@code max_execution_time} and
+         * {@code max_result_rows} belong on the outermost query. ClickHouse does not reliably apply them
+         * inside a CTE, so validation rejects them there. Validation passes settings it does not know.
          *
          * @param settings settings to append
          * @return current query step
@@ -618,6 +704,11 @@ public final class ClickHouseDsl {
         /**
          * Adds a {@code UNION} branch.
          *
+         * <p>Only {@link #union}, {@link #unionAll}, {@link #with}, {@link #settings} and {@link #build()}
+         * may follow. Any other clause would apply to the first SELECT alone, so it throws
+         * {@link IllegalStateException}. Call it before the UNION, or wrap the UNION in a CTE to sort,
+         * limit or filter the combined rows.
+         *
          * @param query right-hand query
          * @return current query step
          */
@@ -625,6 +716,11 @@ public final class ClickHouseDsl {
 
         /**
          * Adds a {@code UNION ALL} branch.
+         *
+         * <p>Only {@link #union}, {@link #unionAll}, {@link #with}, {@link #settings} and {@link #build()}
+         * may follow. Any other clause would apply to the first SELECT alone, so it throws
+         * {@link IllegalStateException}. Call it before the UNION, or wrap the UNION in a CTE to sort,
+         * limit or filter the combined rows.
          *
          * @param query right-hand query
          * @return current query step
@@ -638,7 +734,9 @@ public final class ClickHouseDsl {
      */
     public interface GroupedQueryStep extends QueryStep {
         /**
-         * Adds a {@code HAVING} predicate.
+         * Sets a {@code HAVING} predicate.
+         *
+         * <p>A later call replaces the earlier predicate. Combine predicates with {@link #allOf}.
          *
          * @param expression boolean predicate
          * @return grouped query step
@@ -646,7 +744,7 @@ public final class ClickHouseDsl {
         GroupedQueryStep having(Expression<Boolean> expression);
 
         /**
-         * Adds a {@code HAVING} predicate when the expression is not {@code null}.
+         * Sets a {@code HAVING} predicate when the expression is not {@code null}.
          *
          * @param expression optional boolean predicate
          * @return grouped query step

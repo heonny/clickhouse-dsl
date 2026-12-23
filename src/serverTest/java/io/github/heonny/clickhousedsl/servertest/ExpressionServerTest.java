@@ -3,6 +3,7 @@ package io.github.heonny.clickhousedsl.servertest;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.*;
 import static io.github.heonny.clickhousedsl.servertest.support.TestDatabase.row;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.heonny.clickhousedsl.model.AggregateState;
 import io.github.heonny.clickhousedsl.model.Column;
@@ -16,6 +17,7 @@ import io.github.heonny.clickhousedsl.model.Table;
 import io.github.heonny.clickhousedsl.servertest.support.KnownDefect;
 import io.github.heonny.clickhousedsl.servertest.support.ServerTest;
 import io.github.heonny.clickhousedsl.servertest.support.TestDatabase;
+import io.github.heonny.clickhousedsl.validate.QueryValidationException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -271,9 +273,12 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(code = 184, message = "is found inside another aggregate function", reason = "sumMerge(sumState(...)) nests aggregate functions")
     void sumMergeOfSumState(TestDatabase db) {
-        db.assertRows(select(sumMerge(sumState(V))).from(T).build(), row(60));
+        assertThatThrownBy(() -> db.assertRows(select(sumMerge(sumState(V))).from(T).build(), row(60)))
+            .isInstanceOf(QueryValidationException.class)
+            .hasMessageContaining("NESTED_AGGREGATE");
+
+        db.assertRows(select(sumMerge(sumState(V)).over(window())).from(T).build(), row(60));
     }
 
     @Test

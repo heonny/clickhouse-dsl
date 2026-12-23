@@ -44,7 +44,7 @@ class FunctionNameAndOperatorValidationTest {
     void everyFunctionEntryPointRejectsUnsafeName(String name) {
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new FunctionExpression<>(name, List.of(), Long.class, false))
-            .withMessage("Unsafe function name: " + name);
+            .withMessageStartingWith("Unsafe function name: " + name);
         assertThatIllegalArgumentException()
             .isThrownBy(() -> FunctionExpression.of(name, Long.class, false));
         assertThatIllegalArgumentException()
@@ -190,10 +190,22 @@ class FunctionNameAndOperatorValidationTest {
     }
 
     @Test
+    void aggregateFunctionPicksParametricOverloadForList() {
+        assertThat(ClickHouseDsl.aggregateFunction("quantile", List.of(0.95), Double.class, ID).render(new RenderContext()))
+            .isEqualTo("quantile(0.95)(`e`.`id`)");
+        assertThat(ClickHouseDsl.aggregateFunction("uniqExact", Long.class, ID).render(new RenderContext()))
+            .isEqualTo("uniqExact(`e`.`id`)");
+    }
+
+    @Test
     void parametricAggregateRejectsUnsafeNameAndMissingParameters() {
         assertThatIllegalArgumentException()
             .isThrownBy(() -> FunctionExpression.parametricAggregate("quantile(0.9)", List.of(0.5), Double.class, ID))
-            .withMessage("Unsafe function name: quantile(0.9)");
+            .withMessageStartingWith("Unsafe function name: quantile(0.9). ")
+            .withMessageContaining("aggregateFunction(\"quantile\", List.of(0.95), type, x)");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> ClickHouseDsl.function("to Date", Long.class, ID))
+            .withMessage("Unsafe function name: to Date");
         assertThatIllegalArgumentException()
             .isThrownBy(() -> FunctionExpression.parametricAggregate("quantile", List.of(), Double.class, ID))
             .withMessage("parameters must not be empty");
