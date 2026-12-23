@@ -13,6 +13,7 @@ import java.math.BigInteger;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Year;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -123,7 +124,10 @@ class LiteralExpressionSecurityTest {
             Arguments.of(1.5f, "1.5"),
             Arguments.of(-2.5d, "-2.5"),
             Arguments.of(new BigDecimal("12.340"), "12.340"),
-            Arguments.of(new BigInteger("18446744073709551616"), "18446744073709551616"),
+            Arguments.of(new BigDecimal("12.00"), "12.00"),
+            Arguments.of(new BigDecimal("1E+3"), "1E+3"),
+            Arguments.of(new BigInteger("18446744073709551615"), "18446744073709551615"),
+            Arguments.of(Year.of(2026), "2026"),
             Arguments.of(Double.NaN, "nan"),
             Arguments.of(Double.POSITIVE_INFINITY, "inf"),
             Arguments.of(Double.NEGATIVE_INFINITY, "-inf"),
@@ -131,7 +135,8 @@ class LiteralExpressionSecurityTest {
             Arguments.of(Float.POSITIVE_INFINITY, "inf"),
             Arguments.of(Float.NEGATIVE_INFINITY, "-inf"),
             Arguments.of(LocalDate.of(2026, 1, 2), "'2026-01-02'"),
-            Arguments.of(LocalDateTime.of(2026, 1, 2, 3, 4, 5), "'2026-01-02 03:04:05'")
+            Arguments.of(LocalDateTime.of(2026, 1, 2, 3, 4, 5), "toDateTime64('2026-01-02 03:04:05', 9)"),
+            Arguments.of(LocalDateTime.of(2026, 1, 2, 3, 4, 5, 120_000_000), "toDateTime64('2026-01-02 03:04:05.12', 9)")
         );
     }
 

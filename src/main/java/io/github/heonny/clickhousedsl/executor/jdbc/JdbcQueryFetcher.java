@@ -146,6 +146,7 @@ public final class JdbcQueryFetcher {
 
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(renderedQuery.sql())) {
+            EscapeProcessing.disable(statement, renderedQuery);
             applyOptions(statement);
             bindParameters(statement, renderedQuery);
 

@@ -21,11 +21,12 @@ public final class Setting {
 
     private Setting(Identifier name, Object value) {
         this.name = Objects.requireNonNull(name, "name");
-        this.value = Objects.requireNonNull(value, "value");
+        Objects.requireNonNull(value, "value");
         if (!SUPPORTED_VALUE_TYPES.contains(value.getClass())) {
             throw new IllegalArgumentException(
                 "Unsupported setting value type for " + name.value() + ": " + value.getClass().getName());
         }
+        this.value = BindableValues.copyScalar(value);
     }
 
     /**
@@ -34,7 +35,8 @@ public final class Setting {
      * @param name setting name
      * @param value string, boolean, or number
      * @return setting
-     * @throws IllegalArgumentException if the value has another type
+     * @throws IllegalArgumentException if the value has another type, or is a {@link BigDecimal} or
+     *     {@link BigInteger} with more digits than ClickHouse keeps in a plain number
      */
     public static Setting of(String name, Object value) {
         return new Setting(Identifier.of(name), value);

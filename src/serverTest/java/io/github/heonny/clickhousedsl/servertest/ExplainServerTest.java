@@ -9,7 +9,6 @@ import io.github.heonny.clickhousedsl.model.Column;
 import io.github.heonny.clickhousedsl.model.Query;
 import io.github.heonny.clickhousedsl.model.RenderedQuery;
 import io.github.heonny.clickhousedsl.model.Table;
-import io.github.heonny.clickhousedsl.servertest.support.KnownDefect;
 import io.github.heonny.clickhousedsl.servertest.support.ServerTest;
 import io.github.heonny.clickhousedsl.servertest.support.TestDatabase;
 import java.util.List;
@@ -82,7 +81,6 @@ class ExplainServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[reads from storage]", reason = "ExplainAnalyzer does not recognize ReadFromMergeTree")
     void analyzerReadsStorageFromPlan(TestDatabase db) {
         var summary = analyze(ExplainType.PLAN, explainOutput(ExplainType.PLAN, db)).summary();
 

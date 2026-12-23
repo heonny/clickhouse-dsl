@@ -16,7 +16,6 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
@@ -124,10 +123,10 @@ class ParameterBindingSecurityTest {
         return Stream.of(
             "a'\\?", true, (byte) 1, (short) 1, 1, 1L, 1.5f, Double.NaN,
             new BigDecimal("1.50"), new BigInteger("18446744073709551615"),
-            LocalDate.of(2026, 1, 2), LocalTime.of(3, 4, 5), LocalDateTime.of(2026, 1, 2, 3, 4, 5),
+            LocalDate.of(2026, 1, 2), LocalTime.of(3, 4, 5),
             instant, OffsetDateTime.parse("2026-01-02T03:04:05+09:00"),
             ZonedDateTime.parse("2026-01-02T03:04:05+09:00[Asia/Seoul]"),
-            java.sql.Date.valueOf("2026-01-02"), Timestamp.from(instant), new UUID(1, 2),
+            java.sql.Date.valueOf("2026-01-02"), new UUID(1, 2),
             Duration.ofSeconds(5), Time.valueOf("03:04:05"), address("10.0.0.1"), address("::1"),
             List.of(), List.of("a", "b"), Arrays.asList(1, null), List.of(List.of(1), List.of()),
             new LinkedHashSet<>(List.of(3, 1, 2)),

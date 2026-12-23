@@ -206,7 +206,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(message = "could not find the following elements", reason = "setObject moves a LocalDateTime from the JVM time zone to the server time zone")
     void localDateTimeParameter(TestDatabase db) {
         db.table("times", "id UInt8, at DateTime('UTC')").insert("(1, '2026-04-01 12:30:15')", "(2, '2026-04-02 00:00:00')");
         Table times = Table.of("times");
