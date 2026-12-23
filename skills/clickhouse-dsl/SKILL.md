@@ -48,6 +48,7 @@ For readability in logs or tests, `render(query, RenderOptions.pretty())` is ava
 
 - Prefer DSL nodes over raw SQL strings.
 - Prefer `renderValidatedQuery(query)` over `render(query)` for production paths.
+- Use `param(...)` for every value that comes from outside the code. Comparison methods such as `column.eq(value)` bind through `param(...)` as well.
 - Prefer existing execution infrastructure such as `JdbcTemplate`.
 - Prefer reading `docs/guide.md` and sample tests before inventing a new example style.
 - Prefer `allOf(...)`, `anyOf(...)`, `whereIfPresent(...)`, `prewhereIfPresent(...)`, and `havingIfPresent(...)` for null-safe dynamic conditions.
@@ -57,10 +58,22 @@ For readability in logs or tests, `render(query, RenderOptions.pretty())` is ava
 
 - Avoid assembling raw SQL strings by hand when the DSL can express the query.
 - Avoid calling `render(query)` and skipping validation on user-influenced queries.
+- Avoid passing external input to `literal(...)` or to function, table, column, alias, or setting names.
 - Avoid duplicate setting names.
 - Avoid aggregate expressions in `WHERE` or `PREWHERE`.
 - Avoid window functions in `WHERE`, `PREWHERE`, `GROUP BY`, or `HAVING`.
 - Avoid examples that look like internal company schema or business terms.
+
+## Trust boundary
+
+For each argument, decide whether it is bound or becomes SQL text:
+
+1. Pass external input only through `param(...)`, which binds it to a `?` placeholder.
+2. Use `literal(...)` only for developer-defined constants such as precision or timezone. It inserts the value into the SQL and accepts strings, characters, booleans, integer and floating-point types, `BigDecimal`, `BigInteger`, `LocalDate`, and `LocalDateTime`. Other types throw `IllegalArgumentException`, and `LocalDateTime` renders with second precision.
+3. Use developer-defined constants for function, table, column, alias, and setting names. Function names must match `[A-Za-z_][A-Za-z0-9_]*`.
+4. If external input has to select a column or sort order, map it to predefined constants as shown in the Security section of `docs/guide.md`.
+
+Do not treat name checks or `renderValidatedQuery(query)` as input sanitization. In a custom `Expression`, bind external input with `RenderContext.addParameter(...)` because the string returned by `render(...)` enters the SQL unchecked.
 
 ## Aggregate state usage
 

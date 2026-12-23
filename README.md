@@ -192,10 +192,11 @@ Quick Start 외의 실행 패턴, dynamic filter helper, debug/pretty render 예
 반대로 아래 패턴은 피하는 편이 좋습니다.
 
 - 외부 입력이 섞인 query를 `render(query)`만 호출하고 바로 실행하는 패턴
+- 외부 입력을 `literal(...)`이나 함수, 테이블, 컬럼, alias, setting 이름에 넘기는 패턴
 - `ValidationResult`를 무시하는 패턴
 - 같은 setting 이름을 여러 번 넣는 패턴
 
-추가로, DSL 객체의 내부 상태는 안정적으로 다루되 `param(...)`이나 `literal(...)`에 넘기는 값 자체까지 깊은 복사를 하지는 않습니다. 동시 사용이 필요한 값은 immutable 객체를 넘기거나 호출자 쪽에서 변경되지 않도록 다루는 편을 권장합니다.
+추가로, DSL 객체의 내부 상태는 안정적으로 다루되 `param(...)`에 넘기는 값 자체까지 깊은 복사를 하지는 않습니다. 동시 사용이 필요한 값은 immutable 객체를 넘기거나 호출자 쪽에서 변경되지 않도록 다루는 편을 권장합니다.
 
 현재 이 라이브러리의 중심 기능은 실행기보다 `typed DSL + validation + SQL rendering`입니다. 실제 실행은 `JdbcTemplate`, MyBatis, 또는 기존 사내 실행 계층에 맡기는 편을 권장합니다.
 
@@ -269,13 +270,22 @@ RenderedQuery rendered = renderValidatedQuery(query);
 
 ## Security
 
-기본 원칙은 단순합니다.
+외부 입력은 `param(...)`으로만 넘기고, SQL 텍스트가 되는 인자에는 개발자가 정한 상수를 사용합니다. 외부 입력에는 요청 파라미터뿐 아니라 사용자가 바꿀 수 있는 설정값이나 DB에 저장된 값도 포함됩니다.
 
-- identifier는 안전한 패턴만 허용합니다.
-- 값은 placeholder `?`로 렌더링합니다.
-- raw SQL fragment API는 아직 제공하지 않습니다.
+| 인자 | SQL에 반영되는 방식 | 넘길 수 있는 값 |
+|------|---------------------|-----------------|
+| `param(...)`의 값 | placeholder `?`로 바인딩 | 외부 입력 |
+| `literal(...)`의 값 | SQL에 직접 삽입, 문자열은 이스케이프 | 개발자가 정한 상수 |
+| `function(...)`, `aggregateFunction(...)`의 이름 | 이름 형식을 검증한 뒤 SQL에 직접 삽입 | 개발자가 정한 상수 |
+| 테이블, 컬럼, alias, setting 이름 | 식별자 형식을 검증한 뒤 백틱으로 감싸 삽입 | 개발자가 정한 상수 |
 
-완전한 보안 프레임워크를 목표로 하지는 않지만, 문자열 조립보다 훨씬 덜 위험한 기본값을 제공하는 방향을 유지합니다.
+- `column.eq(value)`처럼 값을 바로 받는 비교 메서드도 내부에서 `param(...)`을 사용합니다.
+- `literal(...)`은 문자열, 문자, 불리언, 정수형과 실수형, `BigDecimal`, `BigInteger`, `LocalDate`, `LocalDateTime`을 받습니다. 그 밖의 타입은 `IllegalArgumentException`으로 거부합니다.
+- 함수 이름은 `[A-Za-z_][A-Za-z0-9_]*` 패턴만 허용합니다.
+- 이름 검증은 형식만 확인합니다. 해당 테이블이나 함수를 사용해도 되는지는 판단하지 않으므로, 외부 입력으로 이름을 골라야 한다면 미리 정한 상수에 매핑해 주세요.
+- `ClickHouseDsl`은 raw SQL 조각을 받는 메서드를 제공하지 않습니다. 다만 `Expression`을 직접 구현하면 `render(...)`가 반환한 문자열이 검증 없이 SQL에 들어가므로, 외부 입력은 `RenderContext.addParameter(...)`로 바인딩해야 합니다.
+
+외부 입력으로 정렬 컬럼을 고르는 예시는 [`docs/guide.md`](./docs/guide.md#security)에 있습니다. 취약점을 발견하면 공개 이슈 대신 [`SECURITY.md`](./SECURITY.md)의 경로로 알려 주세요.
 
 ## Development
 

@@ -159,11 +159,59 @@ semantic analyzer가 주로 맡는 부분은 아래와 같습니다.
 
 ## Security
 
-- identifier는 안전한 패턴만 허용합니다.
-- 값은 placeholder `?`로 렌더링합니다.
-- raw SQL fragment API는 아직 제공하지 않습니다.
+외부 입력은 `param(...)`으로만 넘기고, SQL 텍스트가 되는 인자에는 개발자가 정한 상수를 사용합니다. 외부 입력에는 요청 파라미터뿐 아니라 사용자가 바꿀 수 있는 설정값이나 DB에 저장된 값도 포함됩니다.
 
-이 프로젝트는 완전한 보안 프레임워크를 목표로 하기보다, 문자열 조립보다 훨씬 덜 위험한 기본값을 제공하는 데 가깝습니다.
+| 인자 | SQL에 반영되는 방식 | 넘길 수 있는 값 |
+|------|---------------------|-----------------|
+| `param(...)`의 값 | placeholder `?`로 바인딩 | 외부 입력 |
+| `literal(...)`의 값 | SQL에 직접 삽입, 문자열은 이스케이프 | 개발자가 정한 상수 |
+| `function(...)`, `aggregateFunction(...)`의 이름 | 이름 형식을 검증한 뒤 SQL에 직접 삽입 | 개발자가 정한 상수 |
+| 테이블, 컬럼, alias, setting 이름 | 식별자 형식을 검증한 뒤 백틱으로 감싸 삽입 | 개발자가 정한 상수 |
+
+- `column.eq(value)`처럼 값을 바로 받는 비교 메서드도 내부에서 `param(...)`을 사용합니다.
+- `literal(...)`은 문자열, 문자, 불리언, 정수형과 실수형, `BigDecimal`, `BigInteger`, `LocalDate`, `LocalDateTime`을 받습니다. 그 밖의 타입은 `IllegalArgumentException`으로 거부합니다. `LocalDateTime`은 초 단위까지만 렌더링합니다.
+- 함수 이름은 `[A-Za-z_][A-Za-z0-9_]*` 패턴만 허용합니다.
+- 이름 검증은 형식만 확인합니다. 해당 테이블이나 함수를 사용해도 되는지는 판단하지 않으므로, 외부 입력으로 이름을 골라야 한다면 아래 예시처럼 미리 정한 상수에 매핑해 주세요.
+- `ClickHouseDsl`은 raw SQL 조각을 받는 메서드를 제공하지 않습니다. 다만 `Expression`을 직접 구현하면 `render(...)`가 반환한 문자열이 검증 없이 SQL에 들어가므로, 외부 입력은 `RenderContext.addParameter(...)`로 바인딩해야 합니다.
+- semantic validation은 쿼리 구조를 검사합니다. `renderValidatedQuery(...)`를 사용하더라도 위 기준은 그대로 지켜야 합니다.
+
+아래 예시에서 `requestedCountry`와 `requestedSort`는 외부 입력입니다. 국가 값은 `param(...)`으로 바인딩하고, 정렬 기준은 미리 정한 컬럼 중에서 고릅니다. 반올림 자릿수처럼 코드에 고정된 값에만 `literal(...)`을 사용합니다.
+
+```java
+import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.*;
+
+import io.github.heonny.clickhousedsl.model.Query;
+import io.github.heonny.clickhousedsl.model.RenderedQuery;
+import io.github.heonny.clickhousedsl.model.Sort;
+import io.github.heonny.clickhousedsl.model.Table;
+
+Table sessions = Table.of("user_sessions").as("s");
+var sessionId = sessions.column("session_id", String.class);
+var country = sessions.column("country", String.class);
+var duration = sessions.column("duration_ms", Long.class);
+
+Sort sort = switch (requestedSort) {
+    case "session" -> sessionId.asc();
+    case "duration" -> duration.desc();
+    default -> throw new IllegalArgumentException("Unsupported sort key");
+};
+
+Query query = select(
+        sessionId,
+        function("round", Double.class,
+            divide(duration, literal(1000, Integer.class)),
+            literal(1, Integer.class)
+        ).as("duration_seconds")
+    )
+    .from(sessions)
+    .where(country.eq(param(requestedCountry, String.class)))
+    .orderBy(sort)
+    .build();
+
+RenderedQuery rendered = renderValidatedQuery(query);
+```
+
+취약점을 발견하면 공개 이슈 대신 [`../SECURITY.md`](../SECURITY.md)의 경로로 알려 주세요.
 
 ## Development
 

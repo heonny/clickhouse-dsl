@@ -194,10 +194,11 @@ Execution examples, dynamic filter helpers, `debugSql()`, and `RenderOptions.pre
 Avoid:
 
 - calling `render(query)` on user-influenced queries and skipping validation
+- passing external input to `literal(...)` or to function, table, column, alias, or setting names
 - ignoring `ValidationResult`
 - adding the same setting twice
 
-Also note that the DSL protects its own internal state, but it does not deep-copy values passed through `param(...)` or `literal(...)`. For concurrent use, prefer immutable values or ensure those objects are not being mutated by the caller.
+Also note that the DSL protects its own internal state, but it does not deep-copy values passed through `param(...)`. For concurrent use, prefer immutable values or ensure those objects are not being mutated by the caller.
 
 The center of this library is `typed DSL + validation + SQL rendering`. In practice, execution is still best handled by tools you already use, such as `JdbcTemplate`, MyBatis, or your own internal execution boundary.
 
@@ -260,6 +261,25 @@ This example's rendered SQL, dynamic filter helpers, and debug/pretty render fol
 ## More Examples
 
 For `WITH`, `UNION`, window functions, aggregate state workflows, `EXPLAIN`, and more realistic query shapes, use [`docs/guide.md`](./docs/guide.md) together with the sample tests under `samples/*`.
+
+## Security
+
+Pass external input only through `param(...)`, and use developer-defined constants for every argument that becomes SQL text. External input includes request parameters as well as user-editable configuration and values stored in a database.
+
+| Argument | How it reaches the SQL | What you may pass |
+|--------|------|------|
+| Value of `param(...)` | Bound through a `?` placeholder | External input |
+| Value of `literal(...)` | Inserted directly into the SQL, with strings escaped | Developer-defined constants |
+| Name in `function(...)` and `aggregateFunction(...)` | Inserted directly into the SQL after a name format check | Developer-defined constants |
+| Table, column, alias, and setting names | Inserted in backticks after an identifier format check | Developer-defined constants |
+
+- Comparison methods that take a value directly, such as `column.eq(value)`, use `param(...)` internally.
+- `literal(...)` accepts strings, characters, booleans, integer and floating-point types, `BigDecimal`, `BigInteger`, `LocalDate`, and `LocalDateTime`. It rejects any other type with `IllegalArgumentException`.
+- Function names must match `[A-Za-z_][A-Za-z0-9_]*`.
+- Name checks cover the format only. They do not decide whether a table or function may be used, so if external input has to select a name, map it to predefined constants.
+- `ClickHouseDsl` has no method that accepts a raw SQL fragment. If you implement `Expression` yourself, however, the string returned by `render(...)` enters the SQL unchecked, so bind external input with `RenderContext.addParameter(...)`.
+
+For an example that selects a sort column from external input, see [`docs/guide.md`](./docs/guide.md#security). If you find a vulnerability, report it through the channel in [`SECURITY.md`](./SECURITY.md) instead of a public issue.
 
 ## AI Guides
 
