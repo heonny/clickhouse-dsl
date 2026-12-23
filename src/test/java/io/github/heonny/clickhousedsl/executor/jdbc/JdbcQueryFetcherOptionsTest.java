@@ -235,6 +235,7 @@ class JdbcQueryFetcherOptionsTest {
 
         private PreparedStatement statement() {
             return proxy(PreparedStatement.class, (proxy, method, args) -> switch (method.getName()) {
+                case "setEscapeProcessing" -> null;
                 case "setQueryTimeout", "setMaxRows", "setFetchSize" -> {
                     statementCalls.add(method.getName() + ":" + args[0]);
                     yield null;

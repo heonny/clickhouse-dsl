@@ -36,4 +36,42 @@ class ExplainAnalyzerCoverageTest {
         assertThat(result.summary().hasSorting()).isFalse();
         assertThat(result.summary().notes()).containsExactly("No known plan hints were detected.");
     }
+
+    @Test
+    void readsStagesFromPlanTree() {
+        ExplainSummary summary = analyzer.analyze(ExplainType.PLAN, """
+            Output: filter_id
+            Join (JOIN FillRightFirst)
+            │  sorting[2] ⋈ users[1]
+            ├──ReadFromMergeTree (default.sorting)
+            │     Prewhere filter column:  filter_id = 1
+            └──Filter (WHERE)
+            """).summary();
+
+        assertThat(summary.readsFromStorage()).isTrue();
+        assertThat(summary.hasPrewhere()).isTrue();
+        assertThat(summary.hasFilter()).isTrue();
+        assertThat(summary.hasJoin()).isTrue();
+        assertThat(summary.hasAggregation()).isFalse();
+        assertThat(summary.hasSorting()).isFalse();
+    }
+
+    @Test
+    void ignoresStageWordsInNamesAndArrayJoins() {
+        ExplainSummary summary = analyzer.analyze(ExplainType.PLAN, """
+            Output: filter, sorting, aggregate, prewhere
+            ArrayJoin (ARRAY JOIN)
+            │  ARRAY JOIN [1]
+            └──ReadFromPreparedSource (Optimized trivial count)
+            """).summary();
+
+        assertThat(summary.notes()).containsExactly("No known plan hints were detected.");
+    }
+
+    @Test
+    void longLinesDoNotExhaustTheAnalyzer() {
+        for (String line : new String[] {"A ".repeat(200_000), "Join".repeat(20_000) + "_"}) {
+            assertThat(analyzer.analyze(ExplainType.PLAN, line).summary().hasJoin()).isFalse();
+        }
+    }
 }

@@ -1,9 +1,21 @@
 package io.github.heonny.clickhousedsl.model;
 
-import java.time.LocalDate;
+import java.lang.reflect.Array;
+import java.math.BigInteger;
+import java.net.InetAddress;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
+import java.util.Collection;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Internal formatter for debug-only SQL interpolation.
@@ -66,15 +78,10 @@ final class DebugSqlFormatter {
         return result.toString();
     }
 
+    /** Writes a value the way clickhouse-jdbc sends it. */
     private static String formatValue(Object value) {
         if (value == null) {
             return "NULL";
-        }
-        if (value instanceof String string) {
-            return SqlLiterals.quote(string);
-        }
-        if (value instanceof Character character) {
-            return SqlLiterals.quote(character.toString());
         }
         if (value instanceof Boolean bool) {
             return bool ? "1" : "0";
@@ -82,12 +89,50 @@ final class DebugSqlFormatter {
         if (value instanceof Number) {
             return String.valueOf(value);
         }
-        if (value instanceof LocalDate localDate) {
-            return SqlLiterals.quote(localDate);
+        if (value instanceof byte[] bytes) {
+            return bytes.length == 0 ? "''" : "unhex('" + HexFormat.of().withUpperCase().formatHex(bytes) + "')";
         }
-        if (value instanceof LocalDateTime localDateTime) {
-            return SqlLiterals.quote(localDateTime);
+        if (value instanceof Collection<?> collection) {
+            return collection.stream().map(DebugSqlFormatter::formatValue).collect(Collectors.joining(", ", "[", "]"));
         }
-        return SqlLiterals.quote(String.valueOf(value));
+        if (value.getClass().isArray()) {
+            return IntStream.range(0, Array.getLength(value)).mapToObj(index -> formatValue(Array.get(value, index)))
+                .collect(Collectors.joining(", ", "[", "]"));
+        }
+        if (value instanceof Instant instant) {
+            return formatInstant(instant);
+        }
+        if (value instanceof OffsetDateTime dateTime) {
+            return formatInstant(dateTime.toInstant());
+        }
+        if (value instanceof ZonedDateTime dateTime) {
+            return formatInstant(dateTime.toInstant());
+        }
+        return SqlLiterals.quote(formatText(value));
+    }
+
+    private static String formatText(Object value) {
+        if (value instanceof LocalDateTime dateTime) {
+            return SqlLiterals.format(dateTime);
+        }
+        if (value instanceof LocalTime time) {
+            return SqlLiterals.format(time);
+        }
+        if (value instanceof Duration duration) {
+            Duration size = duration.abs();
+            return String.format(
+                Locale.ROOT, "%s%d:%02d:%02d.%09d",
+                duration.isNegative() ? "-" : "", size.toHours(), size.toMinutesPart(), size.toSecondsPart(), size.toNanosPart());
+        }
+        if (value instanceof InetAddress address) {
+            return address.getHostAddress();
+        }
+        return String.valueOf(value);
+    }
+
+    private static String formatInstant(Instant instant) {
+        BigInteger nanoseconds = BigInteger.valueOf(instant.getEpochSecond())
+            .multiply(BigInteger.valueOf(1_000_000_000L)).add(BigInteger.valueOf(instant.getNano()));
+        return "fromUnixTimestamp64Nano(" + nanoseconds + ")";
     }
 }

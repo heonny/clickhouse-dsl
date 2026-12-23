@@ -51,7 +51,7 @@ class ArrayLiteralTest {
         for (Object value : List.of(List.of(unsafe), List.of(1, List.of(unsafe)))) {
             assertThatThrownBy(() -> Expressions.literal(value, Object.class))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Unsupported literal type: java.lang.StringBuilder");
+                .hasMessage("Unsupported literal type: java.lang.StringBuilder; pass a String");
         }
     }
 

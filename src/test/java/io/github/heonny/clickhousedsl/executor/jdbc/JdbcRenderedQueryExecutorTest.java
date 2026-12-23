@@ -65,6 +65,16 @@ class JdbcRenderedQueryExecutorTest {
     }
 
     @Test
+    void rejectsUnsupportedParameterBeforeConnecting() {
+        DataSource dataSource = dataSourceStub(null, new SQLException("must not connect"));
+        RenderedQuery renderedQuery = new RenderedQuery("SELECT ?", List.of(new StringBuilder("currentUser()")));
+
+        assertThatThrownBy(() -> new JdbcRenderedQueryExecutor(dataSource).execute(renderedQuery))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("java.lang.StringBuilder");
+    }
+
+    @Test
     void wrapsSqlExceptionWithRenderedQueryContext() {
         SQLException failure = new SQLException("boom");
         DataSource dataSource = dataSourceStub(null, failure);
