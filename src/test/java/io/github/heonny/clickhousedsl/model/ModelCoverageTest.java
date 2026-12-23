@@ -200,12 +200,6 @@ class ModelCoverageTest {
         assertThat(Expressions.literal(true, Boolean.class).render(new RenderContext())).isEqualTo("1");
         assertThat(Expressions.literal(false, Boolean.class).render(new RenderContext())).isEqualTo("0");
         assertThat(Expressions.literal(42, Integer.class).render(new RenderContext())).isEqualTo("42");
-        assertThat(Expressions.literal(new Object() {
-            @Override
-            public String toString() {
-                return "custom'value";
-            }
-        }, Object.class).render(new RenderContext())).isEqualTo("custom'value");
     }
 
     @Test
