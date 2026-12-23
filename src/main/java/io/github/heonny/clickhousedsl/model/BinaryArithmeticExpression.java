@@ -10,7 +10,7 @@ import java.util.Objects;
 public final class BinaryArithmeticExpression<T> implements Expression<T> {
 
     private final Expression<?> left;
-    private final String operator;
+    private final ArithmeticOperator operator;
     private final Expression<?> right;
     private final Class<T> type;
     private final boolean aggregate;
@@ -19,14 +19,15 @@ public final class BinaryArithmeticExpression<T> implements Expression<T> {
      * Creates a binary arithmetic expression.
      *
      * @param left left operand
-     * @param operator SQL operator
+     * @param operator SQL operator, one of {@code +}, {@code -}, {@code *}, {@code /}, {@code %}
      * @param right right operand
      * @param type result type
      * @param aggregate whether either side is aggregate-aware
+     * @throws IllegalArgumentException if {@code operator} is not one of the supported operators
      */
     public BinaryArithmeticExpression(Expression<?> left, String operator, Expression<?> right, Class<T> type, boolean aggregate) {
         this.left = Objects.requireNonNull(left, "left");
-        this.operator = Objects.requireNonNull(operator, "operator");
+        this.operator = ArithmeticOperator.fromSql(Objects.requireNonNull(operator, "operator"));
         this.right = Objects.requireNonNull(right, "right");
         this.type = Objects.requireNonNull(type, "type");
         this.aggregate = aggregate;
@@ -39,7 +40,7 @@ public final class BinaryArithmeticExpression<T> implements Expression<T> {
 
     @Override
     public String render(RenderContext context) {
-        return left.render(context) + " " + operator + " " + right.render(context);
+        return left.render(context) + " " + operator.sql() + " " + right.render(context);
     }
 
     @Override
