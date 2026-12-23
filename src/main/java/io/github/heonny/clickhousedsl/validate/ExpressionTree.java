@@ -7,11 +7,15 @@ import io.github.heonny.clickhousedsl.model.BinaryArithmeticExpression;
 import io.github.heonny.clickhousedsl.model.ComparisonExpression;
 import io.github.heonny.clickhousedsl.model.Expression;
 import io.github.heonny.clickhousedsl.model.FunctionExpression;
+import io.github.heonny.clickhousedsl.model.Join;
 import io.github.heonny.clickhousedsl.model.LogicalExpression;
+import io.github.heonny.clickhousedsl.model.Query;
 import io.github.heonny.clickhousedsl.model.Sort;
 import io.github.heonny.clickhousedsl.model.WindowFunctionExpression;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Child lookup for the expression nodes shipped with the DSL. Other implementations of
@@ -62,7 +66,30 @@ final class ExpressionTree {
         return operandsOf(expression);
     }
 
-    static List<Expression<?>> sortExpressions(List<Sort> sorts) {
+    /** Expressions of each clause, in the order the clauses are reported. */
+    static Map<ValidationClause, List<Expression<?>>> clausesOf(Query query) {
+        Map<ValidationClause, List<Expression<?>>> clauses = new LinkedHashMap<>();
+        clauses.put(ValidationClause.SELECT, query.selections());
+        List<Expression<?>> joinKeys = new ArrayList<>();
+        for (Join join : query.joins()) {
+            joinKeys.add(join.leftKey());
+            joinKeys.add(join.rightKey());
+        }
+        clauses.put(ValidationClause.JOIN, joinKeys);
+        clauses.put(ValidationClause.ARRAY_JOIN, query.arrayJoins());
+        clauses.put(ValidationClause.PREWHERE, optional(query.prewhere()));
+        clauses.put(ValidationClause.WHERE, optional(query.where()));
+        clauses.put(ValidationClause.GROUP_BY, query.groupBy());
+        clauses.put(ValidationClause.HAVING, optional(query.having()));
+        clauses.put(ValidationClause.ORDER_BY, sortExpressions(query.orderBy()));
+        return clauses;
+    }
+
+    private static List<Expression<?>> optional(Expression<?> expression) {
+        return expression == null ? List.of() : List.of(expression);
+    }
+
+    private static List<Expression<?>> sortExpressions(List<Sort> sorts) {
         List<Expression<?>> expressions = new ArrayList<>();
         for (Sort sort : sorts) {
             expressions.add(sort.expression());

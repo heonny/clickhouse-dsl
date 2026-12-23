@@ -36,8 +36,9 @@ repositories {
 
 sourceSets {
     serverTest {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
+        // Unit test output lets server tests replay the validation tables of GroupingValidationTest.
+        compileClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.output
     }
 }
 

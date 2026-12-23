@@ -124,7 +124,7 @@ class ClickHouseDslTest {
     }
 
     @Test
-    void validatesHavingRequiresGroupBy() {
+    void validatesHavingWithoutGroupBy() {
         Table users = Table.of("users");
         var age = users.column("age", Integer.class);
 
@@ -147,9 +147,7 @@ class ClickHouseDslTest {
 
         assertThat(analyzer.validate(query).errors())
             .extracting(error -> error.code())
-            .containsExactly("HAVING_REQUIRES_GROUP_BY");
-        assertThat(analyzer.validate(query).errors().get(0).detail())
-            .contains("HAVING");
+            .containsExactly("HAVING_EXPRESSION_NOT_GROUPED");
     }
 
     @Test

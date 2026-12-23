@@ -53,6 +53,7 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
     @Override
     public ClickHouseDsl.QueryStep from(Table table) {
         synchronized (mutex) {
+            requireBeforeUnion("from");
             this.from = Objects.requireNonNull(table, "table");
         }
         return this;
@@ -67,16 +68,28 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
     }
 
     @Override
+    public ClickHouseDsl.QueryStep prewhereIfPresent(Expression<Boolean> expression) {
+        return expression == null ? requireBeforeUnion("prewhereIfPresent") : prewhere(expression);
+    }
+
+    @Override
     public ClickHouseDsl.QueryStep prewhere(Expression<Boolean> expression) {
         synchronized (mutex) {
+            requireBeforeUnion("prewhere");
             this.prewhere = Objects.requireNonNull(expression, "expression");
         }
         return this;
     }
 
     @Override
+    public ClickHouseDsl.QueryStep whereIfPresent(Expression<Boolean> expression) {
+        return expression == null ? requireBeforeUnion("whereIfPresent") : where(expression);
+    }
+
+    @Override
     public ClickHouseDsl.QueryStep where(Expression<Boolean> expression) {
         synchronized (mutex) {
+            requireBeforeUnion("where");
             this.where = Objects.requireNonNull(expression, "expression");
         }
         return this;
@@ -84,17 +97,18 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
 
     @Override
     public ClickHouseDsl.JoinOnStep innerJoin(Table table) {
-        return registerPendingJoin(JoinType.INNER, table);
+        return registerPendingJoin("innerJoin", JoinType.INNER, table);
     }
 
     @Override
     public ClickHouseDsl.JoinOnStep leftJoin(Table table) {
-        return registerPendingJoin(JoinType.LEFT, table);
+        return registerPendingJoin("leftJoin", JoinType.LEFT, table);
     }
 
     @Override
     public ClickHouseDsl.QueryStep arrayJoin(Expression<?>... expressions) {
         synchronized (mutex) {
+            requireBeforeUnion("arrayJoin");
             arrayJoins.addAll(requireNonNullElements("expressions", expressions));
         }
         return this;
@@ -106,6 +120,7 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
             throw new IllegalArgumentException("Sample ratio must be in (0, 1]");
         }
         synchronized (mutex) {
+            requireBeforeUnion("sample");
             this.sampleRatio = ratio;
         }
         return this;
@@ -114,14 +129,21 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
     @Override
     public ClickHouseDsl.GroupedQueryStep groupBy(Expression<?>... expressions) {
         synchronized (mutex) {
+            requireBeforeUnion("groupBy");
             groupBy.addAll(requireNonNullElements("expressions", expressions));
         }
         return this;
     }
 
     @Override
+    public ClickHouseDsl.GroupedQueryStep havingIfPresent(Expression<Boolean> expression) {
+        return expression == null ? requireBeforeUnion("havingIfPresent") : having(expression);
+    }
+
+    @Override
     public ClickHouseDsl.GroupedQueryStep having(Expression<Boolean> expression) {
         synchronized (mutex) {
+            requireBeforeUnion("having");
             this.having = Objects.requireNonNull(expression, "expression");
         }
         return this;
@@ -130,6 +152,7 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
     @Override
     public ClickHouseDsl.QueryStep orderBy(Sort... sorts) {
         synchronized (mutex) {
+            requireBeforeUnion("orderBy");
             orderBy.addAll(requireNonNullElements("sorts", sorts));
         }
         return this;
@@ -141,6 +164,7 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
             throw new IllegalArgumentException("Limit must be positive");
         }
         synchronized (mutex) {
+            requireBeforeUnion("limit");
             this.limit = limit;
         }
         return this;
@@ -199,10 +223,27 @@ final class QueryBuilder implements ClickHouseDsl.SelectStep, ClickHouseDsl.Quer
         }
     }
 
-    private ClickHouseDsl.JoinOnStep registerPendingJoin(JoinType type, Table table) {
+    private ClickHouseDsl.JoinOnStep registerPendingJoin(String method, JoinType type, Table table) {
         synchronized (mutex) {
+            requireBeforeUnion(method);
             pendingJoinSteps++;
             return new PendingJoinStep(type, Objects.requireNonNull(table, "table"));
+        }
+    }
+
+    /**
+     * Rejects a clause that would silently apply to the first SELECT although it reads as if it covered
+     * the whole UNION. The built {@link Query} does not record the call order, so only the builder can tell.
+     */
+    private QueryBuilder requireBeforeUnion(String method) {
+        synchronized (mutex) {
+            if (!setOperations.isEmpty()) {
+                throw new IllegalStateException(
+                    method + "(...) after union(...) or unionAll(...) would apply only to the first SELECT. "
+                        + "Call it before the UNION, or wrap the UNION in a CTE and call it on the outer query."
+                );
+            }
+            return this;
         }
     }
 

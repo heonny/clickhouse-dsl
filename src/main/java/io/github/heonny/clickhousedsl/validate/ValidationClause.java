@@ -19,6 +19,8 @@ public enum ValidationClause {
     JOIN,
     /** Validation related to the {@code HAVING} clause. */
     HAVING,
+    /** Validation related to the {@code ORDER BY} clause. */
+    ORDER_BY,
     /** Validation related to {@code UNION} or {@code UNION ALL}. */
     UNION,
     /** Validation related to ClickHouse {@code SETTINGS}. */

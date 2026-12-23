@@ -39,7 +39,12 @@ public enum ValidationCode {
         ValidationClause.JOIN,
         "Join key types must match on both sides of the JOIN."
     ),
-    /** HAVING was declared without GROUP BY. */
+    /**
+     * HAVING was declared without GROUP BY.
+     *
+     * @deprecated No longer reported, because ClickHouse accepts HAVING without GROUP BY.
+     */
+    @Deprecated
     HAVING_REQUIRES_GROUP_BY(
         ValidationClause.HAVING,
         "HAVING cannot be used without GROUP BY."
@@ -108,6 +113,21 @@ public enum ValidationCode {
     UNION_BRANCH_SETTINGS_NOT_ALLOWED(
         ValidationClause.SETTINGS,
         "UNION branches cannot declare SETTINGS. Declare them on the outer query so they apply to the whole UNION."
+    ),
+    /** A CTE declares a setting that ClickHouse does not apply, or does not apply reliably, there. */
+    CTE_SETTING_NOT_APPLIED(
+        ValidationClause.SETTINGS,
+        "ClickHouse does not reliably apply this setting inside a CTE. Declare it on the outermost query."
+    ),
+    /** An aggregate function takes another aggregate function of the same query as its argument. */
+    NESTED_AGGREGATE(
+        ValidationClause.QUERY,
+        "An aggregate function cannot contain another aggregate function. Compute the inner aggregate in a CTE."
+    ),
+    /** One alias names two different expressions in the same SELECT. */
+    ALIAS_REDEFINED(
+        ValidationClause.QUERY,
+        "An alias can name only one expression in a query. Use a different alias for the other expression."
     );
 
     private final ValidationClause clause;
