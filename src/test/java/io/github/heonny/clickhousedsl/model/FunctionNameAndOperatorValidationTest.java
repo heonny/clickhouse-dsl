@@ -98,7 +98,7 @@ class FunctionNameAndOperatorValidationTest {
                 .build()
         );
 
-        assertThat(sql).isEqualTo("SELECT `e`.`id` " + operator + " `e`.`id` FROM `events` AS `e`");
+        assertThat(sql).isEqualTo("SELECT (`e`.`id` " + operator + " `e`.`id`) FROM `events` AS `e`");
     }
 
     @Test

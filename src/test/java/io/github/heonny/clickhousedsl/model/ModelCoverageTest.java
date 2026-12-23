@@ -182,7 +182,7 @@ class ModelCoverageTest {
         assertThat(aggregateFunction.render(new RenderContext())).isEqualTo("sum(?)");
         assertThat(division.left()).isInstanceOf(ParameterExpression.class);
         assertThat(division.right()).isInstanceOf(ParameterExpression.class);
-        assertThat(division.render(new RenderContext())).isEqualTo("? / ?");
+        assertThat(division.render(new RenderContext())).isEqualTo("(? / ?)");
         assertThat(andLogical.render(new RenderContext())).isEqualTo("(? AND ?)");
         assertThat(orLogical.render(new RenderContext())).isEqualTo("(? OR ?)");
         assertThat(reference.render(new RenderContext())).isEqualTo("`name_alias`");

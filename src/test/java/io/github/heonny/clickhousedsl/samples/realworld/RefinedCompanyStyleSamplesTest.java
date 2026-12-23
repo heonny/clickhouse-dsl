@@ -92,7 +92,7 @@ class RefinedCompanyStyleSamplesTest {
         assertThat(rendered.sql()).contains("WITH `aggregated` AS (SELECT");
         assertThat(rendered.sql()).contains("countMerge(`api_metrics_rollup`.`total_count_state`) AS `totalCount`");
         assertThat(rendered.sql()).contains("toFloat64(uniqMerge(`api_metrics_rollup`.`user_uniq_state`)) AS `userCount`");
-        assertThat(rendered.sql()).contains("sumMerge(`api_metrics_rollup`.`duration_sum_state`) / nullIf(countIfMerge(`api_metrics_rollup`.`duration_count_state`), 0) AS `responseTime`");
+        assertThat(rendered.sql()).contains("(sumMerge(`api_metrics_rollup`.`duration_sum_state`) / nullIf(countIfMerge(`api_metrics_rollup`.`duration_count_state`), 0)) AS `responseTime`");
         assertThat(rendered.sql()).contains("WITH `aggregated` AS");
         assertThat(rendered.sql()).contains("`filtered`.`endpointKey` AS `normalized`");
         assertThat(rendered.sql()).contains("ORDER BY `filtered`.`totalCount` DESC, `filtered`.`endpointKey` ASC LIMIT ?");

@@ -62,6 +62,19 @@ public final class ComparisonExpression implements Expression<Boolean> {
 
     @Override
     public String render(RenderContext context) {
-        return left.render(context) + " " + operator.sql() + " " + right.render(context);
+        // ClickHouse parses chained comparisons left to right, so a left-hand comparison already keeps its grouping.
+        return left.render(context) + " " + operator.sql() + " " + renderOperand(right, context);
+    }
+
+    static String renderOperand(Expression<?> operand, RenderContext context) {
+        String sql = operand.render(context);
+        return isComparison(operand) ? "(" + sql + ")" : sql;
+    }
+
+    private static boolean isComparison(Expression<?> expression) {
+        if (expression instanceof AliasedExpression<?> aliased) {
+            return isComparison(aliased.delegate());
+        }
+        return expression instanceof ComparisonExpression;
     }
 }
