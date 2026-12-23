@@ -3,16 +3,27 @@ package io.github.heonny.clickhousedsl.model;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Internal formatter for debug-only SQL interpolation.
  */
 final class DebugSqlFormatter {
 
+    private static final String MASK = "***";
+
     private DebugSqlFormatter() {
     }
 
     static String format(String sql, List<Object> parameters) {
+        return interpolate(sql, parameters, DebugSqlFormatter::formatValue);
+    }
+
+    static String formatMasked(String sql, List<Object> parameters) {
+        return interpolate(sql, parameters, value -> MASK);
+    }
+
+    private static String interpolate(String sql, List<Object> parameters, Function<Object, String> formatter) {
         StringBuilder result = new StringBuilder(sql.length() + (parameters.size() * 8));
         int parameterIndex = 0;
         boolean inStringLiteral = false;
@@ -41,7 +52,7 @@ final class DebugSqlFormatter {
                 if (parameterIndex >= parameters.size()) {
                     throw new IllegalStateException("Not enough parameters to render debug SQL");
                 }
-                result.append(formatValue(parameters.get(parameterIndex++)));
+                result.append(formatter.apply(parameters.get(parameterIndex++)));
                 continue;
             }
 

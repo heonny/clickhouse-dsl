@@ -1,7 +1,5 @@
 package io.github.heonny.clickhousedsl.model;
 
-import java.util.Arrays;
-import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -29,11 +27,8 @@ public final class Identifier {
      */
     public static Identifier of(String value) {
         Objects.requireNonNull(value, "value");
-        List<String> parts = Arrays.asList(value.split("\\."));
-        if (parts.isEmpty()) {
-            throw new IllegalArgumentException("Identifier must not be empty");
-        }
-        for (String part : parts) {
+        // The negative limit keeps trailing empty parts, so "a." is rejected instead of read as "a".
+        for (String part : value.split("\\.", -1)) {
             if (!PART_PATTERN.matcher(part).matches()) {
                 throw new IllegalArgumentException("Unsafe identifier: " + value);
             }

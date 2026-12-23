@@ -3,6 +3,7 @@ package io.github.heonny.clickhousedsl.explain;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * Lightweight analyzer for raw ClickHouse EXPLAIN output.
@@ -17,6 +18,8 @@ public final class ExplainAnalyzer {
      * @return analyzed explain result
      */
     public ExplainResult analyze(ExplainType type, String rawOutput) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(rawOutput, "rawOutput");
         String normalized = rawOutput.toLowerCase(Locale.ROOT);
         boolean readsFromStorage = normalized.contains("readfromstorage") || normalized.contains("read from");
         boolean hasFilter = normalized.contains("filter");
