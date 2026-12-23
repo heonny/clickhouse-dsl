@@ -2,16 +2,12 @@ package io.github.heonny.clickhousedsl.model;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
  * Internal formatter for debug-only SQL interpolation.
  */
 final class DebugSqlFormatter {
-
-    private static final DateTimeFormatter LOCAL_DATE_FORMATTER = DateTimeFormatter.ISO_LOCAL_DATE;
-    private static final DateTimeFormatter LOCAL_DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private DebugSqlFormatter() {
     }
@@ -23,6 +19,12 @@ final class DebugSqlFormatter {
 
         for (int index = 0; index < sql.length(); index++) {
             char current = sql.charAt(index);
+
+            if (inStringLiteral && current == '\\' && index + 1 < sql.length()) {
+                result.append(current).append(sql.charAt(index + 1));
+                index++;
+                continue;
+            }
 
             if (current == '\'') {
                 result.append(current);
@@ -58,10 +60,10 @@ final class DebugSqlFormatter {
             return "NULL";
         }
         if (value instanceof String string) {
-            return quote(string);
+            return SqlLiterals.quote(string);
         }
         if (value instanceof Character character) {
-            return quote(character.toString());
+            return SqlLiterals.quote(character.toString());
         }
         if (value instanceof Boolean bool) {
             return bool ? "1" : "0";
@@ -70,15 +72,11 @@ final class DebugSqlFormatter {
             return String.valueOf(value);
         }
         if (value instanceof LocalDate localDate) {
-            return quote(LOCAL_DATE_FORMATTER.format(localDate));
+            return SqlLiterals.quote(localDate);
         }
         if (value instanceof LocalDateTime localDateTime) {
-            return quote(LOCAL_DATE_TIME_FORMATTER.format(localDateTime));
+            return SqlLiterals.quote(localDateTime);
         }
-        return quote(String.valueOf(value));
-    }
-
-    private static String quote(String value) {
-        return "'" + value.replace("'", "''") + "'";
+        return SqlLiterals.quote(String.valueOf(value));
     }
 }
