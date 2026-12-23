@@ -124,7 +124,7 @@ class ReadmeExampleTest {
 
         assertThat(rendered.sql()).isEqualTo(
             "SELECT `s`.`session_id`, `s`.`country`, `s`.`duration_ms` FROM `user_sessions` AS `s` " +
-                "WHERE ((`s`.`app_id` = ? AND `s`.`duration_ms` > ?) AND `s`.`country` = ?) " +
+                "WHERE (`s`.`app_id` = ? AND `s`.`duration_ms` > ? AND `s`.`country` = ?) " +
                 "ORDER BY `s`.`duration_ms` DESC, `s`.`session_id` ASC LIMIT ?"
         );
         assertThat(rendered.parameters()).containsExactly(7L, 1000L, "KR", 20);

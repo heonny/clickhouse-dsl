@@ -24,5 +24,11 @@ public enum ValidationClause {
     /** Validation related to ClickHouse {@code SETTINGS}. */
     SETTINGS,
     /** Validation related to ClickHouse {@code ARRAY JOIN}. */
-    ARRAY_JOIN
+    ARRAY_JOIN,
+    /** Validation related to the {@code SAMPLE} ratio. */
+    SAMPLE,
+    /** Validation related to the {@code LIMIT} value. */
+    LIMIT,
+    /** Validation that applies to the query structure rather than to one clause. */
+    QUERY
 }
