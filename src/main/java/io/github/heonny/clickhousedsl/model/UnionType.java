@@ -5,7 +5,7 @@ package io.github.heonny.clickhousedsl.model;
  */
 public enum UnionType {
     /** Distinct union. */
-    DISTINCT("UNION"),
+    DISTINCT("UNION DISTINCT"),
     /** Bag union. */
     ALL("UNION ALL");
 

@@ -350,7 +350,7 @@ class ModelCoverageTest {
         assertThat(withClause.query()).isEqualTo(subQuery);
         assertThat(setOperation.type()).isEqualTo(UnionType.ALL);
         assertThat(setOperation.query()).isEqualTo(subQuery);
-        assertThat(UnionType.DISTINCT.sql()).isEqualTo("UNION");
+        assertThat(UnionType.DISTINCT.sql()).isEqualTo("UNION DISTINCT");
         assertThat(UnionType.ALL.sql()).isEqualTo("UNION ALL");
     }
 

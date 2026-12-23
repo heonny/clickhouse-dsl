@@ -45,7 +45,7 @@ public final class ClickHouseRenderer {
         RenderContext context = new RenderContext();
         StringBuilder sql = new StringBuilder();
         if (options.prettyPrint()) {
-            renderQueryPretty(sql, query, context);
+            renderQueryPretty(sql, query, context, "\n");
         } else {
             renderQueryCompact(sql, query, context);
         }
@@ -84,7 +84,7 @@ public final class ClickHouseRenderer {
             while (iterator.hasNext()) {
                 WithClause withClause = iterator.next();
                 sql.append(withClause.alias().sql()).append(" AS (");
-                renderQueryBodyCompact(sql, withClause.query(), context);
+                renderQueryCompact(sql, withClause.query(), context);
                 sql.append(")");
                 if (iterator.hasNext()) {
                     sql.append(", ");
@@ -97,8 +97,52 @@ public final class ClickHouseRenderer {
         renderQueryBodyCompact(sql, query, context);
         for (SetOperation setOperation : query.setOperations()) {
             sql.append(' ').append(setOperation.type().sql()).append(' ');
-            renderQueryBodyCompact(sql, setOperation.query(), context);
+            Query branch = setOperation.query();
+            if (requiresParentheses(branch)) {
+                sql.append(openingParenthesis(query, setOperation));
+                renderQueryCompact(sql, branch, context);
+                sql.append(')');
+            } else {
+                renderQueryCompact(sql, branch, context);
+            }
         }
+        // Trailing SETTINGS cover the whole UNION chain. After the first SELECT they would cover only it.
+        if (!query.settings().isEmpty()) {
+            sql.append(" SETTINGS ");
+            Iterator<Setting> iterator = query.settings().iterator();
+            while (iterator.hasNext()) {
+                Setting setting = iterator.next();
+                // Settings are rendered as placeholders too so operational values follow the same
+                // binding path as regular query parameters.
+                sql.append(setting.name().sql()).append(" = ").append(context.addParameter(setting.value()));
+                if (iterator.hasNext()) {
+                    sql.append(", ");
+                }
+            }
+        }
+    }
+
+    /**
+     * Tells whether a UNION branch changes meaning when it is rendered without parentheses.
+     *
+     * <p>ClickHouse reads a flat UNION chain from left to right, so a nested chain would regroup, and
+     * it applies the SETTINGS of the last unparenthesized branch to the whole chain. ORDER BY, LIMIT,
+     * and the WITH of a later branch stay within that branch.
+     */
+    private static boolean requiresParentheses(Query branch) {
+        return !branch.setOperations().isEmpty() || !branch.settings().isEmpty();
+    }
+
+    /**
+     * Opens a parenthesized UNION branch.
+     *
+     * <p>Inside a CTE or another branch, ClickHouse rejects SETTINGS that directly follow a
+     * parenthesized branch, so the last branch before SETTINGS becomes a subquery in FROM.
+     */
+    private static String openingParenthesis(Query query, SetOperation branch) {
+        boolean precedesSettings = !query.settings().isEmpty()
+            && branch == query.setOperations().get(query.setOperations().size() - 1);
+        return precedesSettings ? "SELECT * FROM (" : "(";
     }
 
     private void renderQueryBodyCompact(StringBuilder sql, Query query, RenderContext context) {
@@ -150,53 +194,56 @@ public final class ClickHouseRenderer {
         if (query.limit() != null) {
             sql.append(" LIMIT ").append(context.addParameter(query.limit()));
         }
-        if (!query.settings().isEmpty()) {
-            sql.append(" SETTINGS ");
-            Iterator<Setting> iterator = query.settings().iterator();
-            while (iterator.hasNext()) {
-                Setting setting = iterator.next();
-                // Settings are rendered as placeholders too so operational values follow the same
-                // binding path as regular query parameters.
-                sql.append(setting.name().sql()).append(" = ").append(context.addParameter(setting.value()));
-                if (iterator.hasNext()) {
-                    sql.append(", ");
-                }
-            }
-        }
     }
 
-    private void renderQueryPretty(StringBuilder sql, Query query, RenderContext context) {
+    /**
+     * Renders a query across multiple lines.
+     *
+     * @param lineBreak newline plus the indentation of the enclosing block. Carrying it down instead
+     *     of re-indenting rendered SQL keeps newlines inside string literals intact.
+     */
+    private void renderQueryPretty(StringBuilder sql, Query query, RenderContext context, String lineBreak) {
         if (!query.withClauses().isEmpty()) {
-            sql.append("WITH\n");
+            sql.append("WITH");
             Iterator<WithClause> iterator = query.withClauses().iterator();
             while (iterator.hasNext()) {
                 WithClause withClause = iterator.next();
-                sql.append("  ").append(withClause.alias().sql()).append(" AS (\n");
-                StringBuilder nested = new StringBuilder();
-                renderQueryBodyPretty(nested, withClause.query(), context);
-                sql.append(indent(nested.toString(), 4)).append('\n');
-                sql.append("  )");
+                String nestedLineBreak = lineBreak + "    ";
+                sql.append(lineBreak).append("  ").append(withClause.alias().sql()).append(" AS (").append(nestedLineBreak);
+                renderQueryPretty(sql, withClause.query(), context, nestedLineBreak);
+                sql.append(lineBreak).append("  )");
                 if (iterator.hasNext()) {
-                    sql.append(",\n");
-                } else {
-                    sql.append('\n');
+                    sql.append(',');
                 }
             }
+            sql.append(lineBreak);
         }
 
-        renderQueryBodyPretty(sql, query, context);
+        renderQueryBodyPretty(sql, query, context, lineBreak);
         for (SetOperation setOperation : query.setOperations()) {
-            sql.append('\n').append(setOperation.type().sql()).append('\n');
-            renderQueryBodyPretty(sql, setOperation.query(), context);
+            sql.append(lineBreak).append(setOperation.type().sql()).append(lineBreak);
+            Query branch = setOperation.query();
+            if (requiresParentheses(branch)) {
+                String nestedLineBreak = lineBreak + "  ";
+                sql.append(openingParenthesis(query, setOperation)).append(nestedLineBreak);
+                renderQueryPretty(sql, branch, context, nestedLineBreak);
+                sql.append(lineBreak).append(')');
+            } else {
+                renderQueryPretty(sql, branch, context, lineBreak);
+            }
+        }
+        if (!query.settings().isEmpty()) {
+            sql.append(lineBreak).append("SETTINGS").append(lineBreak);
+            appendSettingsPretty(sql, query.settings(), context, lineBreak);
         }
     }
 
-    private void renderQueryBodyPretty(StringBuilder sql, Query query, RenderContext context) {
-        sql.append("SELECT\n");
-        appendExpressionsPretty(sql, query.selections(), context);
-        sql.append('\n').append("FROM ").append(query.from().renderFromClause());
+    private void renderQueryBodyPretty(StringBuilder sql, Query query, RenderContext context, String lineBreak) {
+        sql.append("SELECT").append(lineBreak);
+        appendExpressionsPretty(sql, query.selections(), context, lineBreak);
+        sql.append(lineBreak).append("FROM ").append(query.from().renderFromClause());
         for (Join join : query.joins()) {
-            sql.append('\n')
+            sql.append(lineBreak)
                 .append(join.type().sql())
                 .append(' ')
                 .append(join.table().renderFromClause())
@@ -207,35 +254,31 @@ public final class ClickHouseRenderer {
         }
 
         if (!query.arrayJoins().isEmpty()) {
-            sql.append('\n').append("ARRAY JOIN\n");
-            appendExpressionsPretty(sql, query.arrayJoins(), context);
+            sql.append(lineBreak).append("ARRAY JOIN").append(lineBreak);
+            appendExpressionsPretty(sql, query.arrayJoins(), context, lineBreak);
         }
         if (query.sampleRatio() != null) {
-            sql.append('\n').append("SAMPLE ").append(context.addParameter(query.sampleRatio()));
+            sql.append(lineBreak).append("SAMPLE ").append(context.addParameter(query.sampleRatio()));
         }
         if (query.prewhere() != null) {
-            sql.append('\n').append("PREWHERE ").append(query.prewhere().render(context));
+            sql.append(lineBreak).append("PREWHERE ").append(query.prewhere().render(context));
         }
         if (query.where() != null) {
-            sql.append('\n').append("WHERE ").append(query.where().render(context));
+            sql.append(lineBreak).append("WHERE ").append(query.where().render(context));
         }
         if (!query.groupBy().isEmpty()) {
-            sql.append('\n').append("GROUP BY\n");
-            appendExpressionsPretty(sql, query.groupBy(), context);
+            sql.append(lineBreak).append("GROUP BY").append(lineBreak);
+            appendExpressionsPretty(sql, query.groupBy(), context, lineBreak);
         }
         if (query.having() != null) {
-            sql.append('\n').append("HAVING ").append(query.having().render(context));
+            sql.append(lineBreak).append("HAVING ").append(query.having().render(context));
         }
         if (!query.orderBy().isEmpty()) {
-            sql.append('\n').append("ORDER BY\n");
-            appendSortsPretty(sql, query.orderBy(), context);
+            sql.append(lineBreak).append("ORDER BY").append(lineBreak);
+            appendSortsPretty(sql, query.orderBy(), context, lineBreak);
         }
         if (query.limit() != null) {
-            sql.append('\n').append("LIMIT ").append(context.addParameter(query.limit()));
-        }
-        if (!query.settings().isEmpty()) {
-            sql.append('\n').append("SETTINGS\n");
-            appendSettingsPretty(sql, query.settings(), context);
+            sql.append(lineBreak).append("LIMIT ").append(context.addParameter(query.limit()));
         }
     }
 
@@ -249,40 +292,35 @@ public final class ClickHouseRenderer {
         }
     }
 
-    private void appendExpressionsPretty(StringBuilder builder, Iterable<? extends Expression<?>> expressions, RenderContext context) {
+    private void appendExpressionsPretty(StringBuilder builder, Iterable<? extends Expression<?>> expressions, RenderContext context, String lineBreak) {
         Iterator<? extends Expression<?>> iterator = expressions.iterator();
         while (iterator.hasNext()) {
             builder.append("  ").append(iterator.next().render(context));
             if (iterator.hasNext()) {
-                builder.append(",\n");
+                builder.append(',').append(lineBreak);
             }
         }
     }
 
-    private void appendSortsPretty(StringBuilder builder, Iterable<Sort> sorts, RenderContext context) {
+    private void appendSortsPretty(StringBuilder builder, Iterable<Sort> sorts, RenderContext context, String lineBreak) {
         Iterator<Sort> iterator = sorts.iterator();
         while (iterator.hasNext()) {
             Sort sort = iterator.next();
             builder.append("  ").append(sort.expression().render(context)).append(' ').append(sort.direction().name());
             if (iterator.hasNext()) {
-                builder.append(",\n");
+                builder.append(',').append(lineBreak);
             }
         }
     }
 
-    private void appendSettingsPretty(StringBuilder builder, Iterable<Setting> settings, RenderContext context) {
+    private void appendSettingsPretty(StringBuilder builder, Iterable<Setting> settings, RenderContext context, String lineBreak) {
         Iterator<Setting> iterator = settings.iterator();
         while (iterator.hasNext()) {
             Setting setting = iterator.next();
             builder.append("  ").append(setting.name().sql()).append(" = ").append(context.addParameter(setting.value()));
             if (iterator.hasNext()) {
-                builder.append(",\n");
+                builder.append(',').append(lineBreak);
             }
         }
-    }
-
-    private String indent(String value, int spaces) {
-        String prefix = " ".repeat(spaces);
-        return prefix + value.replace("\n", "\n" + prefix);
     }
 }
