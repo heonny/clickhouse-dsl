@@ -1,20 +1,22 @@
 package io.github.heonny.clickhousedsl.validate;
 
 import io.github.heonny.clickhousedsl.model.Expression;
-import io.github.heonny.clickhousedsl.model.BinaryArithmeticExpression;
-import io.github.heonny.clickhousedsl.model.Column;
-import io.github.heonny.clickhousedsl.model.ComparisonExpression;
-import io.github.heonny.clickhousedsl.model.FunctionExpression;
 import io.github.heonny.clickhousedsl.model.Join;
-import io.github.heonny.clickhousedsl.model.LogicalExpression;
-import io.github.heonny.clickhousedsl.model.ParameterExpression;
 import io.github.heonny.clickhousedsl.model.Query;
-import io.github.heonny.clickhousedsl.model.ReferenceExpression;
 import io.github.heonny.clickhousedsl.model.SetOperation;
 import io.github.heonny.clickhousedsl.model.Setting;
-import io.github.heonny.clickhousedsl.model.LiteralExpression;
-import io.github.heonny.clickhousedsl.model.AliasedExpression;
 import io.github.heonny.clickhousedsl.model.WindowFunctionExpression;
+import io.github.heonny.clickhousedsl.model.WithClause;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -31,26 +33,192 @@ import java.util.Set;
  *   <li>{@code HAVING} without grouping
  *   <li>{@code UNION} shape mismatch
  *   <li>{@code ARRAY JOIN} on non-array expressions
+ *   <li>{@code SAMPLE} and {@code LIMIT} values outside their accepted range
+ *   <li>expressions or nested queries too deep or too large to traverse safely
  * </ul>
  */
 public final class SemanticAnalyzer {
 
     /**
-     * Validates a query and accumulates all detected semantic errors.
+     * Type families that ClickHouse merges into one common type. Other mixes, such as
+     * {@code String} with {@code Long} or {@code Long} with {@code Double}, either fail on the server
+     * or yield a {@code Variant} column, depending on {@code use_variant_as_common_type}.
+     */
+    private static final List<Set<Class<?>>> UNION_COMPATIBLE_TYPES = List.of(
+        Set.of(Boolean.class, Byte.class, Short.class, Integer.class, Long.class, BigInteger.class),
+        Set.of(Boolean.class, Byte.class, Short.class, Integer.class, Long.class, BigDecimal.class),
+        Set.of(Boolean.class, Byte.class, Short.class, Integer.class, Float.class, Double.class),
+        Set.of(LocalDate.class, LocalDateTime.class, OffsetDateTime.class, ZonedDateTime.class, Instant.class)
+    );
+
+    /**
+     * Longest root-to-leaf path accepted in one expression tree. Matches ClickHouse's default
+     * {@code max_ast_depth}. Recursive validation and rendering at this depth fit a 1 MB thread
+     * stack. Nested window functions already overflow a 512 KB one.
+     */
+    static final int MAX_EXPRESSION_DEPTH = 1_000;
+
+    /**
+     * Deepest accepted chain of queries nested through CTEs and UNION branches, counting the
+     * top-level query. Same value as ClickHouse's default {@code max_subquery_depth}.
+     */
+    static final int MAX_QUERY_DEPTH = 100;
+
+    /**
+     * Most expression and query nodes accepted in one query, including nested queries. Bounds the
+     * work for queries that reuse the same objects, whose rendered size can grow exponentially.
+     * Twice ClickHouse's default {@code max_expanded_ast_elements}.
+     */
+    static final int MAX_QUERY_NODES = 1_000_000;
+
+    /**
+     * Validates a query, including its CTEs and UNION branches, and accumulates all detected
+     * semantic errors.
+     *
+     * <p>The detail of an error found in a nested query starts with its location, such as
+     * {@code CTE recent > UNION branch 1: }. Branches are numbered from 1 in declaration order.
+     *
+     * <p>When a query is nested too deeply, contains an expression that is too deep, or is too large,
+     * only that is reported. The remaining rules traverse recursively and need those guarantees.
      *
      * @param query query to validate
      * @return validation result
      */
     public ValidationResult validate(Query query) {
         ValidationResult result = new ValidationResult();
-        validateAggregateUsage(query, result);
+        List<LocatedQuery> queries = new ArrayList<>();
+        NodeBudget budget = new NodeBudget();
+        collectQueries(new LocatedQuery(query, null, ""), 1, queries, budget, result);
+        if (budget.exhausted()) {
+            ValidationResult tooLarge = new ValidationResult();
+            tooLarge.add(
+                ValidationCode.QUERY_TOO_LARGE,
+                "The query expands to more than " + MAX_QUERY_NODES + " nodes."
+            );
+            return tooLarge;
+        }
+        if (result.valid()) {
+            for (LocatedQuery located : queries) {
+                ValidationResult queryResult = new ValidationResult();
+                validateSemantics(located.query(), queryResult);
+                addLocated(located, queryResult, result);
+            }
+        }
+        return result;
+    }
+
+    private void collectQueries(
+        LocatedQuery located,
+        int depth,
+        List<LocatedQuery> queries,
+        NodeBudget budget,
+        ValidationResult result
+    ) {
+        if (depth > MAX_QUERY_DEPTH) {
+            result.add(
+                ValidationCode.QUERY_NESTING_TOO_DEEP,
+                "Queries are nested more than " + MAX_QUERY_DEPTH + " levels deep."
+            );
+            return;
+        }
+        Query query = located.query();
+        queries.add(located);
+        budget.spendOne();
+        ValidationResult depthResult = new ValidationResult();
+        validateExpressionDepth(query, budget, depthResult);
+        addLocated(located, depthResult, result);
+        for (WithClause withClause : query.withClauses()) {
+            if (budget.exhausted()) {
+                return;
+            }
+            LocatedQuery nested = new LocatedQuery(withClause.query(), located, "CTE " + withClause.alias().value());
+            collectQueries(nested, depth + 1, queries, budget, result);
+        }
+        int branch = 1;
+        for (SetOperation operation : query.setOperations()) {
+            if (budget.exhausted()) {
+                return;
+            }
+            collectQueries(new LocatedQuery(operation.query(), located, unionBranch(branch)), depth + 1, queries, budget, result);
+            branch++;
+        }
+    }
+
+    private static String unionBranch(int number) {
+        return "UNION branch " + number;
+    }
+
+    private static void addLocated(LocatedQuery located, ValidationResult queryResult, ValidationResult result) {
+        if (queryResult.valid()) {
+            return;
+        }
+        String location = located.location();
+        String prefix = location.isEmpty() ? "" : location + ": ";
+        for (ValidationError error : queryResult.errors()) {
+            result.add(error.code(), error.clause(), error.message(), prefix + error.detail());
+        }
+    }
+
+    private void validateSemantics(Query query, ValidationResult result) {
+        GroupingScope grouping = new GroupingScope(query);
+        validateAggregateUsage(query, grouping, result);
         validateFilterClauses(query, result);
         validateJoinKeys(query, result);
-        validateHavingClause(query, result);
+        validateHavingClause(query, grouping, result);
         validateSetOperations(query, result);
         validateArrayJoinUsage(query, result);
         validateDuplicateSettings(query, result);
-        return result;
+        validateSampleRatio(query, result);
+        validateLimit(query, result);
+    }
+
+    private void validateExpressionDepth(Query query, NodeBudget budget, ValidationResult result) {
+        validateExpressionDepth("SELECT", query.selections(), budget, result);
+        for (Join join : query.joins()) {
+            validateExpressionDepth("JOIN", List.of(join.leftKey(), join.rightKey()), budget, result);
+        }
+        validateExpressionDepth("ARRAY JOIN", query.arrayJoins(), budget, result);
+        validateExpressionDepth("PREWHERE", optional(query.prewhere()), budget, result);
+        validateExpressionDepth("WHERE", optional(query.where()), budget, result);
+        validateExpressionDepth("GROUP BY", query.groupBy(), budget, result);
+        validateExpressionDepth("HAVING", optional(query.having()), budget, result);
+        validateExpressionDepth("ORDER BY", ExpressionTree.sortExpressions(query.orderBy()), budget, result);
+    }
+
+    private void validateExpressionDepth(
+        String clause,
+        List<? extends Expression<?>> expressions,
+        NodeBudget budget,
+        ValidationResult result
+    ) {
+        for (Expression<?> expression : expressions) {
+            if (exceedsMaxDepth(expression, budget)) {
+                result.add(
+                    ValidationCode.EXPRESSION_TOO_DEEP,
+                    clause + " contains an expression nested more than " + MAX_EXPRESSION_DEPTH + " levels deep."
+                );
+                return;
+            }
+        }
+    }
+
+    private static List<? extends Expression<?>> optional(Expression<?> expression) {
+        return expression == null ? List.of() : List.of(expression);
+    }
+
+    private void validateSampleRatio(Query query, ValidationResult result) {
+        Double ratio = query.sampleRatio();
+        // Stated as the accepted range so that NaN is rejected too.
+        if (ratio != null && !(ratio > 0.0d && ratio <= 1.0d)) {
+            result.add(ValidationCode.SAMPLE_RATIO_OUT_OF_RANGE, "Sample ratio: " + ratio);
+        }
+    }
+
+    private void validateLimit(Query query, ValidationResult result) {
+        Integer limit = query.limit();
+        if (limit != null && limit <= 0) {
+            result.add(ValidationCode.LIMIT_OUT_OF_RANGE, "Limit: " + limit);
+        }
     }
 
     private void validateFilterClauses(Query query, ValidationResult result) {
@@ -89,29 +257,27 @@ public final class SemanticAnalyzer {
         }
     }
 
-    private void validateAggregateUsage(Query query, ValidationResult result) {
-        boolean hasAggregate = query.selections().stream().anyMatch(Expression::aggregate);
-        boolean hasPlain = query.selections().stream().anyMatch(expression -> !expression.aggregate());
-
-        // Mixed aggregate and plain selections are only legal when the plain expressions are
-        // grouped explicitly.
-        if (hasAggregate && hasPlain && query.groupBy().isEmpty()) {
-            result.add(
-                ValidationCode.GROUP_BY_REQUIRED,
-                "Found at least one aggregate selection and at least one plain selection in SELECT."
-            );
+    private void validateAggregateUsage(Query query, GroupingScope grouping, ValidationResult result) {
+        boolean grouped = !query.groupBy().isEmpty();
+        if (!grouped && query.selections().stream().noneMatch(this::containsAggregate)) {
+            return;
         }
-
-        if (!query.groupBy().isEmpty()) {
-            // Once GROUP BY exists, every non-aggregate projection must appear in the grouping set.
-            query.selections().stream()
-                .filter(expression -> !expression.aggregate())
-                .filter(expression -> !query.groupBy().contains(expression))
-                .findFirst()
-                .ifPresent(expression -> result.add(
-                    ValidationCode.GROUP_BY_MISMATCH,
-                    "Offending selection type: " + expression.type().getSimpleName()
-                ));
+        for (Expression<?> selection : query.selections()) {
+            Optional<Expression<?>> ungrouped = grouping.findUngrouped(selection);
+            if (ungrouped.isPresent()) {
+                if (grouped) {
+                    result.add(
+                        ValidationCode.GROUP_BY_MISMATCH,
+                        "Offending selection type: " + selection.type().getSimpleName()
+                    );
+                } else {
+                    result.add(
+                        ValidationCode.GROUP_BY_REQUIRED,
+                        "Found at least one aggregate selection and at least one plain selection in SELECT."
+                    );
+                }
+                return;
+            }
         }
     }
 
@@ -127,7 +293,7 @@ public final class SemanticAnalyzer {
         }
     }
 
-    private void validateHavingClause(Query query, ValidationResult result) {
+    private void validateHavingClause(Query query, GroupingScope grouping, ValidationResult result) {
         if (query.having() != null && query.groupBy().isEmpty()) {
             result.add(
                 ValidationCode.HAVING_REQUIRES_GROUP_BY,
@@ -144,7 +310,7 @@ public final class SemanticAnalyzer {
                 );
                 return;
             }
-            Optional<Expression<?>> offendingExpression = findUngroupedPlainExpression(query.having(), query.groupBy());
+            Optional<Expression<?>> offendingExpression = grouping.findUngrouped(query.having());
             offendingExpression.ifPresent(expression -> result.add(
                 ValidationCode.HAVING_EXPRESSION_NOT_GROUPED,
                 "Plain HAVING expression type: " + expression.type().getSimpleName()
@@ -153,8 +319,20 @@ public final class SemanticAnalyzer {
     }
 
     private void validateSetOperations(Query query, ValidationResult result) {
+        List<Set<Class<?>>> typesByPosition = new ArrayList<>();
+        for (Expression<?> selection : query.selections()) {
+            typesByPosition.add(new HashSet<>(Set.of(selection.type())));
+        }
+        int branch = 0;
         for (SetOperation operation : query.setOperations()) {
+            branch++;
             Query right = operation.query();
+            if (!right.settings().isEmpty()) {
+                result.add(
+                    ValidationCode.UNION_BRANCH_SETTINGS_NOT_ALLOWED,
+                    unionBranch(branch) + " declares SETTINGS."
+                );
+            }
             if (query.selections().size() != right.selections().size()) {
                 result.add(
                     ValidationCode.UNION_SELECTION_COUNT_MISMATCH,
@@ -164,7 +342,7 @@ public final class SemanticAnalyzer {
             }
             // ClickHouse aligns UNION columns by ordinal position, not by alias.
             for (int i = 0; i < query.selections().size(); i++) {
-                if (!query.selections().get(i).type().equals(right.selections().get(i).type())) {
+                if (!addKeepingCommonType(typesByPosition.get(i), right.selections().get(i).type())) {
                     result.add(
                         ValidationCode.UNION_SELECTION_TYPE_MISMATCH,
                         "Position " + i
@@ -175,6 +353,19 @@ public final class SemanticAnalyzer {
                 }
             }
         }
+    }
+
+    /** Checks against every earlier branch because pairwise compatibility is not transitive. */
+    private static boolean addKeepingCommonType(Set<Class<?>> earlierTypes, Class<?> type) {
+        if (earlierTypes.contains(type)) {
+            return true;
+        }
+        boolean compatible = UNION_COMPATIBLE_TYPES.stream()
+            .anyMatch(family -> family.contains(type) && family.containsAll(earlierTypes));
+        if (compatible) {
+            earlierTypes.add(type);
+        }
+        return compatible;
     }
 
     private void validateArrayJoinUsage(Query query, ValidationResult result) {
@@ -205,23 +396,9 @@ public final class SemanticAnalyzer {
         if (expression.aggregate()) {
             return true;
         }
-        if (expression instanceof AliasedExpression<?> aliasedExpression) {
-            return containsAggregate(aliasedExpression.delegate());
-        }
-        if (expression instanceof ComparisonExpression comparisonExpression) {
-            return containsAggregate(comparisonExpression.left()) || containsAggregate(comparisonExpression.right());
-        }
-        if (expression instanceof LogicalExpression logicalExpression) {
-            return containsAggregate(logicalExpression.left()) || containsAggregate(logicalExpression.right());
-        }
-        if (expression instanceof BinaryArithmeticExpression<?> arithmeticExpression) {
-            return containsAggregate(arithmeticExpression.left()) || containsAggregate(arithmeticExpression.right());
-        }
-        if (expression instanceof FunctionExpression<?> functionExpression) {
-            for (Expression<?> argument : functionExpression.arguments()) {
-                if (containsAggregate(argument)) {
-                    return true;
-                }
+        for (Expression<?> child : ExpressionTree.renderedChildrenOf(expression)) {
+            if (containsAggregate(child)) {
+                return true;
             }
         }
         return false;
@@ -231,70 +408,58 @@ public final class SemanticAnalyzer {
         if (expression instanceof WindowFunctionExpression<?>) {
             return true;
         }
-        if (expression instanceof AliasedExpression<?> aliasedExpression) {
-            return containsWindowFunction(aliasedExpression.delegate());
-        }
-        if (expression instanceof ComparisonExpression comparisonExpression) {
-            return containsWindowFunction(comparisonExpression.left()) || containsWindowFunction(comparisonExpression.right());
-        }
-        if (expression instanceof LogicalExpression logicalExpression) {
-            return containsWindowFunction(logicalExpression.left()) || containsWindowFunction(logicalExpression.right());
-        }
-        if (expression instanceof BinaryArithmeticExpression<?> arithmeticExpression) {
-            return containsWindowFunction(arithmeticExpression.left()) || containsWindowFunction(arithmeticExpression.right());
-        }
-        if (expression instanceof FunctionExpression<?> functionExpression) {
-            for (Expression<?> argument : functionExpression.arguments()) {
-                if (containsWindowFunction(argument)) {
-                    return true;
-                }
+        for (Expression<?> operand : ExpressionTree.operandsOf(expression)) {
+            if (containsWindowFunction(operand)) {
+                return true;
             }
         }
         return false;
     }
 
-    private Optional<Expression<?>> findUngroupedPlainExpression(Expression<?> expression, List<Expression<?>> groupByExpressions) {
-        if (expression.aggregate()) {
-            return Optional.empty();
-        }
-        if (expression instanceof AliasedExpression<?> aliasedExpression) {
-            return findUngroupedPlainExpression(aliasedExpression.delegate(), groupByExpressions);
-        }
-        if (expression instanceof Column<?> || expression instanceof ReferenceExpression<?>) {
-            return groupByExpressions.contains(expression) ? Optional.empty() : Optional.of(expression);
-        }
-        if (expression instanceof LiteralExpression<?> || expression instanceof ParameterExpression<?>) {
-            return Optional.empty();
-        }
-        if (expression instanceof ComparisonExpression comparisonExpression) {
-            Optional<Expression<?>> left = findUngroupedPlainExpression(comparisonExpression.left(), groupByExpressions);
-            if (left.isPresent()) {
-                return left;
+    // Uses an explicit stack because it runs before any depth guarantee exists.
+    private boolean exceedsMaxDepth(Expression<?> root, NodeBudget budget) {
+        Deque<ExpressionAtDepth> pending = new ArrayDeque<>();
+        pending.push(new ExpressionAtDepth(root, 1));
+        while (!pending.isEmpty()) {
+            ExpressionAtDepth current = pending.pop();
+            if (current.depth() > MAX_EXPRESSION_DEPTH) {
+                return true;
             }
-            return findUngroupedPlainExpression(comparisonExpression.right(), groupByExpressions);
-        }
-        if (expression instanceof LogicalExpression logicalExpression) {
-            Optional<Expression<?>> left = findUngroupedPlainExpression(logicalExpression.left(), groupByExpressions);
-            if (left.isPresent()) {
-                return left;
+            budget.spendOne();
+            if (budget.exhausted()) {
+                return false;
             }
-            return findUngroupedPlainExpression(logicalExpression.right(), groupByExpressions);
-        }
-        if (expression instanceof BinaryArithmeticExpression<?> arithmeticExpression) {
-            Optional<Expression<?>> left = findUngroupedPlainExpression(arithmeticExpression.left(), groupByExpressions);
-            if (left.isPresent()) {
-                return left;
-            }
-            return findUngroupedPlainExpression(arithmeticExpression.right(), groupByExpressions);
-        }
-        if (expression instanceof FunctionExpression<?> functionExpression) {
-            for (Expression<?> argument : functionExpression.arguments()) {
-                Optional<Expression<?>> offending = findUngroupedPlainExpression(argument, groupByExpressions);
-                if (offending.isPresent()) {
-                    return offending;
-                }
+            for (Expression<?> child : ExpressionTree.renderedChildrenOf(current.expression())) {
+                pending.push(new ExpressionAtDepth(child, current.depth() + 1));
             }
         }
-        return Optional.empty();
+        return false;
+    }
+
+    private record ExpressionAtDepth(Expression<?> expression, int depth) {
+    }
+
+    private record LocatedQuery(Query query, LocatedQuery parent, String step) {
+
+        String location() {
+            if (parent == null) {
+                return "";
+            }
+            String parentLocation = parent.location();
+            return parentLocation.isEmpty() ? step : parentLocation + " > " + step;
+        }
+    }
+
+    /** Counts nodes as rendering would visit them, so a reused object counts once per use. */
+    private static final class NodeBudget {
+        private int remaining = MAX_QUERY_NODES;
+
+        boolean exhausted() {
+            return remaining < 0;
+        }
+
+        void spendOne() {
+            remaining--;
+        }
     }
 }

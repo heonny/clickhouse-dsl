@@ -67,7 +67,7 @@ public enum ValidationCode {
     /** UNION branches expose incompatible types at the same ordinal position. */
     UNION_SELECTION_TYPE_MISMATCH(
         ValidationClause.UNION,
-        "UNION queries must align selection types by ordinal position."
+        "UNION queries must select types with a common ClickHouse type at each position."
     ),
     /** The same setting name was declared more than once. */
     DUPLICATE_SETTING_NAME(
@@ -78,6 +78,36 @@ public enum ValidationCode {
     ARRAY_JOIN_REQUIRES_ARRAY_TYPE(
         ValidationClause.ARRAY_JOIN,
         "ARRAY JOIN requires an array-typed expression."
+    ),
+    /** SAMPLE ratio is outside {@code (0, 1]}. */
+    SAMPLE_RATIO_OUT_OF_RANGE(
+        ValidationClause.SAMPLE,
+        "SAMPLE ratio must be in (0, 1]."
+    ),
+    /** LIMIT is zero or negative. */
+    LIMIT_OUT_OF_RANGE(
+        ValidationClause.LIMIT,
+        "LIMIT must be positive."
+    ),
+    /** An expression tree is too deep to validate and render safely. The detail names its clause. */
+    EXPRESSION_TOO_DEEP(
+        ValidationClause.QUERY,
+        "Expression nesting is too deep. Combine long condition lists with one allOf or anyOf call."
+    ),
+    /** Queries are nested too deeply through CTEs or UNION branches. */
+    QUERY_NESTING_TOO_DEEP(
+        ValidationClause.QUERY,
+        "Queries are nested too deeply through CTEs or UNION branches."
+    ),
+    /** The query expands to too many nodes, usually because the same objects are reused repeatedly. */
+    QUERY_TOO_LARGE(
+        ValidationClause.QUERY,
+        "The query is too large to validate and render safely."
+    ),
+    /** A UNION branch declares its own SETTINGS, which would apply to that branch only. */
+    UNION_BRANCH_SETTINGS_NOT_ALLOWED(
+        ValidationClause.SETTINGS,
+        "UNION branches cannot declare SETTINGS. Declare them on the outer query so they apply to the whole UNION."
     );
 
     private final ValidationClause clause;

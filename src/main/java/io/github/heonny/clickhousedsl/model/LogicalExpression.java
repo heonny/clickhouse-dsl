@@ -1,20 +1,31 @@
 package io.github.heonny.clickhousedsl.model;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Boolean composition of two boolean expressions.
+ * Boolean composition of two or more boolean expressions joined by the same operator.
  */
 public final class LogicalExpression implements Expression<Boolean> {
 
-    private final Expression<Boolean> left;
     private final LogicalOperator operator;
-    private final Expression<Boolean> right;
+    private final List<Expression<Boolean>> operands;
 
     LogicalExpression(Expression<Boolean> left, LogicalOperator operator, Expression<Boolean> right) {
-        this.left = Objects.requireNonNull(left, "left");
+        this(operator, List.of(Objects.requireNonNull(left, "left"), Objects.requireNonNull(right, "right")));
+    }
+
+    private LogicalExpression(LogicalOperator operator, List<Expression<Boolean>> operands) {
         this.operator = Objects.requireNonNull(operator, "operator");
-        this.right = Objects.requireNonNull(right, "right");
+        this.operands = operands;
+    }
+
+    static LogicalExpression of(LogicalOperator operator, List<Expression<Boolean>> operands) {
+        List<Expression<Boolean>> copy = List.copyOf(Objects.requireNonNull(operands, "operands"));
+        if (copy.size() < 2) {
+            throw new IllegalArgumentException("At least two operands are required");
+        }
+        return new LogicalExpression(operator, copy);
     }
 
     /**
@@ -38,21 +49,36 @@ public final class LogicalExpression implements Expression<Boolean> {
     }
 
     /**
-     * Returns the left-hand boolean expression.
+     * Returns every operand in declaration order.
+     *
+     * @return immutable list of at least two operands
+     */
+    public List<Expression<Boolean>> operands() {
+        return operands;
+    }
+
+    /**
+     * Returns everything before the last operand.
+     *
+     * <p>With more than two operands this is a new logical expression over all operands but the
+     * last. Use {@link #operands()} to visit every operand.
      *
      * @return left-hand boolean expression
      */
     public Expression<Boolean> left() {
-        return left;
+        if (operands.size() == 2) {
+            return operands.get(0);
+        }
+        return new LogicalExpression(operator, operands.subList(0, operands.size() - 1));
     }
 
     /**
-     * Returns the right-hand boolean expression.
+     * Returns the last operand.
      *
      * @return right-hand boolean expression
      */
     public Expression<Boolean> right() {
-        return right;
+        return operands.get(operands.size() - 1);
     }
 
     @Override
@@ -63,6 +89,10 @@ public final class LogicalExpression implements Expression<Boolean> {
     @Override
     public String render(RenderContext context) {
         // Parentheses preserve explicit boolean grouping across nested compositions.
-        return "(" + left.render(context) + " " + operator.name() + " " + right.render(context) + ")";
+        StringBuilder sql = new StringBuilder("(").append(operands.get(0).render(context));
+        for (Expression<Boolean> operand : operands.subList(1, operands.size())) {
+            sql.append(' ').append(operator.name()).append(' ').append(operand.render(context));
+        }
+        return sql.append(')').toString();
     }
 }

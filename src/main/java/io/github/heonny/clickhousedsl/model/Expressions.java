@@ -1,5 +1,7 @@
 package io.github.heonny.clickhousedsl.model;
 
+import java.util.List;
+
 /**
  * Internal expression factory collection used by the public DSL.
  */
@@ -49,7 +51,7 @@ public final class Expressions {
      * @return aggregate expression
      */
     public static <N extends Number> AggregateExpression<N> sum(Expression<N> expression) {
-        return new AggregateExpression<>(context -> "sum(" + expression.render(context) + ")", expression.type());
+        return new AggregateExpression<>(context -> "sum(" + expression.render(context) + ")", List.of(expression), expression.type());
     }
 
     /**
@@ -60,7 +62,7 @@ public final class Expressions {
      * @return aggregate state expression
      */
     public static <N extends Number> AggregateStateExpression<N> sumState(Expression<N> expression) {
-        return new AggregateStateExpression<>(context -> "sumState(" + expression.render(context) + ")", expression.type());
+        return new AggregateStateExpression<>(context -> "sumState(" + expression.render(context) + ")", List.of(expression), expression.type());
     }
 
     /**
@@ -71,7 +73,7 @@ public final class Expressions {
      * @return aggregate expression
      */
     public static <N extends Number> AggregateExpression<N> sumMerge(AggregateStateExpression<N> expression) {
-        return new AggregateExpression<>(context -> "sumMerge(" + expression.render(context) + ")", expression.valueType());
+        return new AggregateExpression<>(context -> "sumMerge(" + expression.render(context) + ")", List.of(expression), expression.valueType());
     }
 
     /**
@@ -81,7 +83,7 @@ public final class Expressions {
      * @return aggregate expression
      */
     public static AggregateExpression<Long> countMerge(Expression<AggregateState<Long>> expression) {
-        return new AggregateExpression<>(context -> "countMerge(" + expression.render(context) + ")", Long.class);
+        return new AggregateExpression<>(context -> "countMerge(" + expression.render(context) + ")", List.of(expression), Long.class);
     }
 
     /**
@@ -91,7 +93,7 @@ public final class Expressions {
      * @return aggregate expression
      */
     public static AggregateExpression<Long> countIfMerge(Expression<AggregateState<Long>> expression) {
-        return new AggregateExpression<>(context -> "countIfMerge(" + expression.render(context) + ")", Long.class);
+        return new AggregateExpression<>(context -> "countIfMerge(" + expression.render(context) + ")", List.of(expression), Long.class);
     }
 
     /**
@@ -101,7 +103,7 @@ public final class Expressions {
      * @return aggregate expression
      */
     public static AggregateExpression<Long> uniqMerge(Expression<AggregateState<Long>> expression) {
-        return new AggregateExpression<>(context -> "uniqMerge(" + expression.render(context) + ")", Long.class);
+        return new AggregateExpression<>(context -> "uniqMerge(" + expression.render(context) + ")", List.of(expression), Long.class);
     }
 
     /**
@@ -113,7 +115,7 @@ public final class Expressions {
      * @return aggregate expression
      */
     public static <N extends Number> AggregateExpression<N> sumMerge(Expression<AggregateState<N>> expression, Class<N> valueType) {
-        return new AggregateExpression<>(context -> "sumMerge(" + expression.render(context) + ")", valueType);
+        return new AggregateExpression<>(context -> "sumMerge(" + expression.render(context) + ")", List.of(expression), valueType);
     }
 
     /**
@@ -195,5 +197,25 @@ public final class Expressions {
      */
     public static LogicalExpression or(Expression<Boolean> left, Expression<Boolean> right) {
         return new LogicalExpression(left, LogicalOperator.OR, right);
+    }
+
+    /**
+     * Combines two or more boolean expressions into one flat {@code AND} group.
+     *
+     * @param operands boolean expressions
+     * @return combined logical expression
+     */
+    public static LogicalExpression and(List<Expression<Boolean>> operands) {
+        return LogicalExpression.of(LogicalOperator.AND, operands);
+    }
+
+    /**
+     * Combines two or more boolean expressions into one flat {@code OR} group.
+     *
+     * @param operands boolean expressions
+     * @return combined logical expression
+     */
+    public static LogicalExpression or(List<Expression<Boolean>> operands) {
+        return LogicalExpression.of(LogicalOperator.OR, operands);
     }
 }

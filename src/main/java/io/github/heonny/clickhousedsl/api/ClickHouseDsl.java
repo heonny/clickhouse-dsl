@@ -23,6 +23,8 @@ import io.github.heonny.clickhousedsl.render.RenderOptions;
 import io.github.heonny.clickhousedsl.validate.SemanticAnalyzer;
 import io.github.heonny.clickhousedsl.validate.QueryValidationException;
 import io.github.heonny.clickhousedsl.validate.ValidationResult;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -404,13 +406,35 @@ public final class ClickHouseDsl {
     }
 
     /**
-     * Renders an explain query to SQL only.
+     * Renders an explain query to SQL only, without validating the wrapped query.
      *
      * @param explainQuery explain request
      * @return SQL string with placeholders
      */
     public static String render(ExplainQuery explainQuery) {
         return new ExplainRenderer().render(explainQuery).sql();
+    }
+
+    /**
+     * Validates the wrapped query and renders the explain query to SQL only.
+     *
+     * @param explainQuery explain request
+     * @return SQL string with placeholders
+     * @throws QueryValidationException when semantic validation fails
+     */
+    public static String renderValidatedExplain(ExplainQuery explainQuery) {
+        return renderValidatedExplainQuery(explainQuery).sql();
+    }
+
+    /**
+     * Validates the wrapped query and renders the explain query to SQL plus ordered parameters.
+     *
+     * @param explainQuery explain request
+     * @return rendered explain query
+     * @throws QueryValidationException when semantic validation fails
+     */
+    public static RenderedQuery renderValidatedExplainQuery(ExplainQuery explainQuery) {
+        return new ExplainRenderer().renderValidated(explainQuery);
     }
 
     /**
@@ -661,17 +685,13 @@ public final class ClickHouseDsl {
 
     private static Expression<Boolean> combineConditions(boolean and, Expression<Boolean>[] expressions) {
         Objects.requireNonNull(expressions, "expressions");
-        Expression<Boolean> combined = null;
-        for (Expression<Boolean> expression : expressions) {
-            if (expression == null) {
-                continue;
-            }
-            if (combined == null) {
-                combined = expression;
-                continue;
-            }
-            combined = and ? Expressions.and(combined, expression) : Expressions.or(combined, expression);
+        List<Expression<Boolean>> present = Arrays.stream(expressions).filter(Objects::nonNull).toList();
+        if (present.isEmpty()) {
+            return null;
         }
-        return combined;
+        if (present.size() == 1) {
+            return present.get(0);
+        }
+        return and ? Expressions.and(present) : Expressions.or(present);
     }
 }
