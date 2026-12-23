@@ -53,7 +53,7 @@ class ClickHouseRendererPrettyTest {
             "SELECT\n" +
                 "  `u`.`name`,\n" +
                 "  count()\n" +
-                "FROM `analytics`.`users` FINAL AS `u`\n" +
+                "FROM `analytics`.`users` AS `u` FINAL\n" +
                 "PREWHERE `u`.`age` > ?\n" +
                 "WHERE `u`.`name` = ?\n" +
                 "GROUP BY\n" +

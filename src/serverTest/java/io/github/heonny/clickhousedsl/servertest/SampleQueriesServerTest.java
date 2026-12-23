@@ -9,7 +9,6 @@ import io.github.heonny.clickhousedsl.explain.ExplainType;
 import io.github.heonny.clickhousedsl.model.Query;
 import io.github.heonny.clickhousedsl.model.Table;
 import io.github.heonny.clickhousedsl.render.ClickHouseRenderer;
-import io.github.heonny.clickhousedsl.servertest.support.KnownDefect;
 import io.github.heonny.clickhousedsl.servertest.support.ServerTest;
 import io.github.heonny.clickhousedsl.servertest.support.TestDatabase;
 import org.junit.jupiter.api.Test;
@@ -51,7 +50,6 @@ class SampleQueriesServerTest {
     }
 
     @Test
-    @KnownDefect(code = 46, message = "function with name `rowNumber` does not exist", reason = "rowNumber renders rowNumber() instead of row_number()")
     void windowFunctionSample(TestDatabase db) {
         db.table("user_sessions", "user_id String, started_at UInt64, duration_ms UInt32")
             .insert("('u1', 1, 10)", "('u1', 2, 20)", "('u2', 1, 5)");

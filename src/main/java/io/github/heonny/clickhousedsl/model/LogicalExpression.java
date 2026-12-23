@@ -89,9 +89,9 @@ public final class LogicalExpression implements Expression<Boolean> {
     @Override
     public String render(RenderContext context) {
         // Parentheses preserve explicit boolean grouping across nested compositions.
-        StringBuilder sql = new StringBuilder("(").append(operands.get(0).render(context));
+        StringBuilder sql = new StringBuilder("(").append(AliasedExpression.asOperand(operands.get(0), operands.get(0).render(context)));
         for (Expression<Boolean> operand : operands.subList(1, operands.size())) {
-            sql.append(' ').append(operator.name()).append(' ').append(operand.render(context));
+            sql.append(' ').append(operator.name()).append(' ').append(AliasedExpression.asOperand(operand, operand.render(context)));
         }
         return sql.append(')').toString();
     }

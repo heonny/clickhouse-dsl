@@ -48,7 +48,7 @@ class ModelCoverageTest {
         assertThat(users.alias()).isNull();
         assertThat(users.finalModifier()).isFalse();
         assertThat(aliased.renderReference()).isEqualTo("`u`");
-        assertThat(finalized.renderFromClause()).isEqualTo("`users` FINAL AS `u`");
+        assertThat(finalized.renderFromClause()).isEqualTo("`users` AS `u` FINAL");
         assertThat(id.type()).isEqualTo(Long.class);
         assertThat(id.render(new RenderContext())).isEqualTo("`u`.`id`");
         assertThat(tags.type()).isEqualTo((Class<?>) java.util.List.class);
@@ -186,7 +186,7 @@ class ModelCoverageTest {
         assertThat(andLogical.render(new RenderContext())).isEqualTo("(? AND ?)");
         assertThat(orLogical.render(new RenderContext())).isEqualTo("(? OR ?)");
         assertThat(reference.render(new RenderContext())).isEqualTo("`name_alias`");
-        assertThat(rowNumber.render(new RenderContext())).isEqualTo("rowNumber() OVER ()");
+        assertThat(rowNumber.render(new RenderContext())).isEqualTo("row_number() OVER ()");
         assertThatThrownBy(() -> FunctionExpression.of("toUInt8", Integer.class, false, new Expression<?>[]{null}))
             .isInstanceOf(NullPointerException.class)
             .hasMessageContaining("arguments");
@@ -369,7 +369,7 @@ class ModelCoverageTest {
         assertThat(empty.render(new RenderContext())).isEmpty();
         assertThat(rowNumber.type()).isEqualTo(Long.class);
         assertThat(rowNumber.windowSpec()).isEqualTo(spec);
-        assertThat(rowNumber.render(new RenderContext())).isEqualTo("rowNumber() OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` DESC)");
+        assertThat(rowNumber.render(new RenderContext())).isEqualTo("row_number() OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` DESC)");
         assertThatThrownBy(() -> ClickHouseDsl.window().partitionBy(new Expression<?>[]{null}))
             .isInstanceOf(NullPointerException.class)
             .hasMessageContaining("expressions");

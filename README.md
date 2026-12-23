@@ -111,6 +111,7 @@ RenderedQuery rendered = renderValidatedQuery(query);
 
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(rendered.sql())) {
+    statement.setEscapeProcessing(false);
     for (int index = 0; index < rendered.parameters().size(); index++) {
         statement.setObject(index + 1, rendered.parameters().get(index));
     }
@@ -131,6 +132,8 @@ jdbcTemplate.query(
 ```
 
 MyBatis를 쓰는 경우에도 아이디어는 같습니다. DSL에서 `RenderedQuery`를 만들고, 기존 mapper/provider 계층에서 `sql()`과 `parameters()`를 소비하면 됩니다.
+
+직접 실행할 때는 `prepareStatement` 뒤에 `statement.setEscapeProcessing(false)`를 호출하세요. 이유는 [`docs/guide.md`](./docs/guide.md#execution-boundary)에 있습니다.
 
 Quick Start 외의 실행 패턴, dynamic filter helper, debug/pretty render 예시는 [`docs/guide.md`](./docs/guide.md)로 분리했습니다.
 
@@ -187,7 +190,7 @@ Quick Start 외의 실행 패턴, dynamic filter helper, debug/pretty render 예
 2. `validateOrThrow(query)` 또는 `renderValidated*` 경로를 사용합니다.
 3. 렌더링된 SQL과 파라미터를 기존 실행 계층으로 넘깁니다.
 
-실행 예제, dynamic filter helper, `debugSql()`, `RenderOptions.pretty()` 예시는 [`docs/guide.md`](./docs/guide.md)에서 모아 설명합니다.
+실행 예제, dynamic filter helper, `debugSql()`, `maskedDebugSql()`, `RenderOptions.pretty()` 예시는 [`docs/guide.md`](./docs/guide.md)에서 모아 설명합니다.
 
 반대로 아래 패턴은 피하는 편이 좋습니다.
 
@@ -219,6 +222,8 @@ Quick Start 외의 실행 패턴, dynamic filter helper, debug/pretty render 예
 
 ## Quick Example
 
+성인 사용자의 이벤트를 사용자 태그별로 세고, 국가 안에서 이벤트가 많은 태그부터 순위를 매깁니다. 태그가 여러 개인 사용자의 이벤트는 태그마다 한 번씩 집계되고, 이벤트가 1건뿐인 태그는 제외됩니다.
+
 ```java
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.*;
 
@@ -230,25 +235,30 @@ Table users = Table.of("analytics.users").as("u").finalTable();
 Table events = Table.of("analytics.events").as("e");
 
 var userId = users.column("id", Long.class);
-var userName = users.column("name", String.class);
+var country = users.column("country", String.class);
 var age = users.column("age", Integer.class);
-var score = users.column("score", Integer.class);
 var tags = users.arrayColumn("tags", String.class);
 var eventUserId = events.column("user_id", Long.class);
+var duration = events.column("duration_ms", Long.class);
+
+var tag = ref("tag", String.class);
+var eventCount = ref("event_count", Long.class);
+var tagRank = ref("tag_rank", Long.class);
 
 Query query = select(
-        userName,
-        count(),
-        rowNumber(window().partitionBy(userName).orderBy(age.desc())),
-        sum(score).over(window().partitionBy(userName).orderBy(age.asc()))
+        country,
+        tag,
+        count().as("event_count"),
+        sum(duration).as("total_duration_ms"),
+        rowNumber(window().partitionBy(country).orderBy(eventCount.desc(), tag.asc())).as("tag_rank")
     )
     .from(users)
     .innerJoin(events).on(userId, eventUserId)
-    .arrayJoin(tags)
-    .prewhere(age.gt(18))
-    .where(userName.eq("alice"))
-    .groupBy(userName)
-    .having(count().gt(param(1L, Long.class)))
+    .arrayJoin(tags.as("tag"))
+    .where(age.gte(18))
+    .groupBy(country, tag)
+    .having(eventCount.gt(1L))
+    .orderBy(country.asc(), tagRank.asc())
     .limit(100)
     .settings(maxThreads(4), maxMemoryUsage(268_435_456L), useUncompressedCache(true))
     .build();
@@ -256,7 +266,37 @@ Query query = select(
 RenderedQuery rendered = renderValidatedQuery(query);
 ```
 
-이 예제의 렌더링 결과와 dynamic filter helper, debug/pretty render, 추가 실행 예시는 [`docs/guide.md`](./docs/guide.md)에서 이어서 볼 수 있습니다.
+`render(query, RenderOptions.pretty())`로 출력한 SQL은 아래와 같습니다. `rendered.sql()`은 같은 SQL을 한 줄로 반환합니다.
+
+```sql
+SELECT
+  `u`.`country`,
+  `tag`,
+  count() AS `event_count`,
+  sum(`e`.`duration_ms`) AS `total_duration_ms`,
+  row_number() OVER (PARTITION BY `u`.`country` ORDER BY `event_count` DESC, `tag` ASC) AS `tag_rank`
+FROM `analytics`.`users` AS `u` FINAL
+INNER JOIN `analytics`.`events` AS `e` ON `u`.`id` = `e`.`user_id`
+ARRAY JOIN
+  `u`.`tags` AS `tag`
+WHERE `u`.`age` >= ?
+GROUP BY
+  `u`.`country`,
+  `tag`
+HAVING `event_count` > ?
+ORDER BY
+  `u`.`country` ASC,
+  `tag_rank` ASC
+LIMIT ?
+SETTINGS
+  `max_threads` = ?,
+  `max_memory_usage` = ?,
+  `use_uncompressed_cache` = ?
+```
+
+`?`에는 `rendered.parameters()`의 값 `[18, 1, 100, 4, 268435456, 1]`이 순서대로 바인딩됩니다.
+
+dynamic filter helper, debug/pretty render, 추가 실행 예시는 [`docs/guide.md`](./docs/guide.md)에서 이어서 볼 수 있습니다.
 
 ## More Examples
 
@@ -280,10 +320,11 @@ RenderedQuery rendered = renderValidatedQuery(query);
 | 테이블, 컬럼, alias, setting 이름 | 식별자 형식을 검증한 뒤 백틱으로 감싸 삽입 | 개발자가 정한 상수 |
 
 - `column.eq(value)`처럼 값을 바로 받는 비교 메서드도 내부에서 `param(...)`을 사용합니다.
-- `literal(...)`은 문자열, 문자, 불리언, 정수형과 실수형, `BigDecimal`, `BigInteger`, `LocalDate`, `LocalDateTime`을 받습니다. 그 밖의 타입은 `IllegalArgumentException`으로 거부합니다.
+- `literal(...)`은 문자열, 문자, 불리언, 정수형과 실수형, `BigDecimal`, `BigInteger`, `Year`, `LocalDate`, `LocalDateTime`과 이 값들의 `List`, `Set`을 받습니다. 유효 숫자가 15자리를 넘는 `BigDecimal`이나 64비트를 벗어난 정수는 `decimal(...)`, `int256(...)`, `uint256(...)`으로 타입을 지정합니다. 자세한 기준은 [`docs/guide.md`](./docs/guide.md#exact-numbers)에 있습니다. 그 밖의 타입은 `IllegalArgumentException`으로 거부합니다.
 - 함수 이름은 `[A-Za-z_][A-Za-z0-9_]*` 패턴만 허용합니다.
 - 이름 검증은 형식만 확인합니다. 해당 테이블이나 함수를 사용해도 되는지는 판단하지 않으므로, 외부 입력으로 이름을 골라야 한다면 미리 정한 상수에 매핑해 주세요.
 - `ClickHouseDsl`은 raw SQL 조각을 받는 메서드를 제공하지 않습니다. 다만 `Expression`을 직접 구현하면 `render(...)`가 반환한 문자열이 검증 없이 SQL에 들어가므로, 외부 입력은 `RenderContext.addParameter(...)`로 바인딩해야 합니다.
+- `new RenderedQuery(sql, parameters)`는 신뢰된 입력 경로입니다. SQL 문자열을 검사하지 않고 그대로 실행 계층에 넘기므로, `sql`에는 개발자가 정한 문자열만 넣고 외부 입력은 `parameters`로 전달해야 합니다.
 
 외부 입력으로 정렬 컬럼을 고르는 예시는 [`docs/guide.md`](./docs/guide.md#security)에 있습니다. 취약점을 발견하면 공개 이슈 대신 [`SECURITY.md`](./SECURITY.md)의 경로로 알려 주세요.
 

@@ -5,6 +5,7 @@ import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.count;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.maxMemoryUsage;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.maxThreads;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.param;
+import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.ref;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.render;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.rowNumber;
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.select;
@@ -66,38 +67,46 @@ class ReadmeExampleTest {
         Table events = Table.of("analytics.events").as("e");
 
         var userId = users.column("id", Long.class);
-        var userName = users.column("name", String.class);
+        var country = users.column("country", String.class);
         var age = users.column("age", Integer.class);
-        var score = users.column("score", Integer.class);
         var tags = users.arrayColumn("tags", String.class);
         var eventUserId = events.column("user_id", Long.class);
+        var duration = events.column("duration_ms", Long.class);
+
+        var tag = ref("tag", String.class);
+        var eventCount = ref("event_count", Long.class);
+        var tagRank = ref("tag_rank", Long.class);
 
         Query query = select(
-                userName,
-                count(),
-                rowNumber(window().partitionBy(userName).orderBy(age.desc())),
-                sum(score).over(window().partitionBy(userName).orderBy(age.asc()))
+                country,
+                tag,
+                count().as("event_count"),
+                sum(duration).as("total_duration_ms"),
+                rowNumber(window().partitionBy(country).orderBy(eventCount.desc(), tag.asc())).as("tag_rank")
             )
             .from(users)
             .innerJoin(events).on(userId, eventUserId)
-            .arrayJoin(tags)
-            .prewhere(age.gt(18))
-            .where(userName.eq("alice"))
-            .groupBy(userName)
-            .having(count().gt(param(1L, Long.class)))
+            .arrayJoin(tags.as("tag"))
+            .where(age.gte(18))
+            .groupBy(country, tag)
+            .having(eventCount.gt(1L))
+            .orderBy(country.asc(), tagRank.asc())
             .limit(100)
             .settings(maxThreads(4), maxMemoryUsage(268_435_456L), useUncompressedCache(true))
             .build();
 
-        assertThat(render(query)).isEqualTo(
-            "SELECT `u`.`name`, count(), rowNumber() OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` DESC), " +
-                "sum(`u`.`score`) OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` ASC) " +
-                "FROM `analytics`.`users` FINAL AS `u` " +
-                "INNER JOIN `analytics`.`events` AS `e` ON `u`.`id` = `e`.`user_id` " +
-                "ARRAY JOIN `u`.`tags` PREWHERE `u`.`age` > ? WHERE `u`.`name` = ? " +
-                "GROUP BY `u`.`name` HAVING count() > ? LIMIT ? " +
+        RenderedQuery rendered = ClickHouseDsl.renderValidatedQuery(query);
+
+        assertThat(rendered.sql()).isEqualTo(
+            "SELECT `u`.`country`, `tag`, count() AS `event_count`, sum(`e`.`duration_ms`) AS `total_duration_ms`, " +
+                "row_number() OVER (PARTITION BY `u`.`country` ORDER BY `event_count` DESC, `tag` ASC) AS `tag_rank` " +
+                "FROM `analytics`.`users` AS `u` FINAL " +
+                "INNER JOIN `analytics`.`events` AS `e` ON `u`.`id` = `e`.`user_id` ARRAY JOIN `u`.`tags` AS `tag` WHERE `u`.`age` >= ? " +
+                "GROUP BY `u`.`country`, `tag` " +
+                "HAVING `event_count` > ? ORDER BY `u`.`country` ASC, `tag_rank` ASC LIMIT ? " +
                 "SETTINGS `max_threads` = ?, `max_memory_usage` = ?, `use_uncompressed_cache` = ?"
         );
+        assertThat(rendered.parameters()).containsExactly(18, 1L, 100, 4, 268_435_456L, 1);
     }
 
     @Test

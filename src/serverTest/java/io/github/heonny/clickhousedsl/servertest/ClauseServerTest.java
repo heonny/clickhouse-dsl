@@ -16,7 +16,6 @@ import io.github.heonny.clickhousedsl.model.Table;
 import io.github.heonny.clickhousedsl.model.WindowSpec;
 import io.github.heonny.clickhousedsl.render.ClickHouseRenderer;
 import io.github.heonny.clickhousedsl.render.RenderOptions;
-import io.github.heonny.clickhousedsl.servertest.support.KnownDefect;
 import io.github.heonny.clickhousedsl.servertest.support.ServerTest;
 import io.github.heonny.clickhousedsl.servertest.support.TestDatabase;
 import java.util.List;
@@ -65,13 +64,11 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(AS): AS `i`", reason = "Table renders FINAL before the alias")
     void finalWithAlias(TestDatabase db) {
         db.assertRows(select(V).from(I.finalTable()).build(), row(11), row(20), row(30));
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(AS): AS `i` ON", reason = "Table renders FINAL before the alias")
     void finalOnJoinedTable(TestDatabase db) {
         db.assertRows(
             select(OWNER, V).from(O).innerJoin(I.finalTable()).on(OWNER_ITEM, ID).build(),
@@ -104,7 +101,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(SAMPLE): SAMPLE 0.5", reason = "SAMPLE is rendered after JOIN and ARRAY JOIN instead of after the FROM table")
     void sampleWithJoin(TestDatabase db) {
         createSpreadTable(db);
 
@@ -112,7 +108,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(SAMPLE): SAMPLE 0.5", reason = "SAMPLE is rendered after JOIN and ARRAY JOIN instead of after the FROM table")
     void sampleWithArrayJoin(TestDatabase db) {
         createSpreadTable(db);
         var tags = SPREAD.arrayColumn("tags", String.class);
@@ -255,7 +250,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 46, message = "function with name `rowNumber` does not exist", reason = "rowNumber renders rowNumber() instead of row_number()")
     void rowNumberWindow(TestDatabase db) {
         db.assertRows(
             select(V, rowNumber(window().partitionBy(GRP).orderBy(V.desc()))).from(I).build(),

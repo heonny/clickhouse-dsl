@@ -97,8 +97,8 @@ public final class ClickHouseRenderer {
         renderQueryBodyCompact(sql, query, context);
         for (SetOperation setOperation : query.setOperations()) {
             sql.append(' ').append(setOperation.type().sql()).append(' ');
-            Query branch = setOperation.query();
-            if (requiresParentheses(branch)) {
+            Query branch = requireNoSettings(setOperation.query());
+            if (!branch.setOperations().isEmpty()) {
                 sql.append(openingParenthesis(query, setOperation));
                 renderQueryCompact(sql, branch, context);
                 sql.append(')');
@@ -123,20 +123,27 @@ public final class ClickHouseRenderer {
     }
 
     /**
-     * Tells whether a UNION branch changes meaning when it is rendered without parentheses.
+     * Rejects a UNION branch that declares SETTINGS.
      *
-     * <p>ClickHouse reads a flat UNION chain from left to right, so a nested chain would regroup, and
-     * it applies the SETTINGS of the last unparenthesized branch to the whole chain. ORDER BY, LIMIT,
-     * and the WITH of a later branch stay within that branch.
+     * <p>In parentheses the SETTINGS would cover only that branch, and without them the last branch
+     * would set them for the whole chain. Neither choice is visible to the caller.
      */
-    private static boolean requiresParentheses(Query branch) {
-        return !branch.setOperations().isEmpty() || !branch.settings().isEmpty();
+    private static Query requireNoSettings(Query branch) {
+        if (!branch.settings().isEmpty()) {
+            throw new IllegalArgumentException(
+                "A UNION branch must not declare SETTINGS. Declare them on the outer query, where they cover every branch.");
+        }
+        return branch;
     }
 
     /**
-     * Opens a parenthesized UNION branch.
+     * Opens a UNION branch that has its own UNION.
      *
-     * <p>Inside a CTE or another branch, ClickHouse rejects SETTINGS that directly follow a
+     * <p>ClickHouse reads a flat UNION chain from left to right, so the nested chain needs parentheses
+     * to keep its grouping. ORDER BY, LIMIT, and the WITH of a later branch stay within their branch
+     * without them.
+     *
+     * <p>Inside a CTE, ClickHouse rejects SETTINGS that directly follow a
      * parenthesized branch, so the last branch before SETTINGS becomes a subquery in FROM.
      */
     private static String openingParenthesis(Query query, SetOperation branch) {
@@ -145,27 +152,35 @@ public final class ClickHouseRenderer {
         return precedesSettings ? "SELECT * FROM (" : "(";
     }
 
+    private static String renderFrom(Query query, RenderContext context) {
+        String from = query.from().renderFromClause();
+        // SAMPLE belongs to the FROM table, so ClickHouse accepts it only before JOIN and ARRAY JOIN.
+        return query.sampleRatio() == null ? from : from + " SAMPLE " + context.addParameter(query.sampleRatio());
+    }
+
+    // A comparison node keeps the grouping of Boolean keys that are comparisons themselves.
+    @SuppressWarnings("unchecked")
+    private static String renderJoinCondition(Join join, RenderContext context) {
+        Expression<Object> leftKey = (Expression<Object>) join.leftKey();
+        return leftKey.eq((Expression<Object>) join.rightKey()).render(context);
+    }
+
     private void renderQueryBodyCompact(StringBuilder sql, Query query, RenderContext context) {
         sql.append("SELECT ");
         appendExpressions(sql, query.selections(), context);
-        sql.append(" FROM ").append(query.from().renderFromClause());
+        sql.append(" FROM ").append(renderFrom(query, context));
         for (Join join : query.joins()) {
             sql.append(' ')
                 .append(join.type().sql())
                 .append(' ')
                 .append(join.table().renderFromClause())
                 .append(" ON ")
-                .append(join.leftKey().render(context))
-                .append(" = ")
-                .append(join.rightKey().render(context));
+                .append(renderJoinCondition(join, context));
         }
 
         if (!query.arrayJoins().isEmpty()) {
             sql.append(" ARRAY JOIN ");
             appendExpressions(sql, query.arrayJoins(), context);
-        }
-        if (query.sampleRatio() != null) {
-            sql.append(" SAMPLE ").append(context.addParameter(query.sampleRatio()));
         }
         if (query.prewhere() != null) {
             sql.append(" PREWHERE ").append(query.prewhere().render(context));
@@ -222,8 +237,8 @@ public final class ClickHouseRenderer {
         renderQueryBodyPretty(sql, query, context, lineBreak);
         for (SetOperation setOperation : query.setOperations()) {
             sql.append(lineBreak).append(setOperation.type().sql()).append(lineBreak);
-            Query branch = setOperation.query();
-            if (requiresParentheses(branch)) {
+            Query branch = requireNoSettings(setOperation.query());
+            if (!branch.setOperations().isEmpty()) {
                 String nestedLineBreak = lineBreak + "  ";
                 sql.append(openingParenthesis(query, setOperation)).append(nestedLineBreak);
                 renderQueryPretty(sql, branch, context, nestedLineBreak);
@@ -241,24 +256,19 @@ public final class ClickHouseRenderer {
     private void renderQueryBodyPretty(StringBuilder sql, Query query, RenderContext context, String lineBreak) {
         sql.append("SELECT").append(lineBreak);
         appendExpressionsPretty(sql, query.selections(), context, lineBreak);
-        sql.append(lineBreak).append("FROM ").append(query.from().renderFromClause());
+        sql.append(lineBreak).append("FROM ").append(renderFrom(query, context));
         for (Join join : query.joins()) {
             sql.append(lineBreak)
                 .append(join.type().sql())
                 .append(' ')
                 .append(join.table().renderFromClause())
                 .append(" ON ")
-                .append(join.leftKey().render(context))
-                .append(" = ")
-                .append(join.rightKey().render(context));
+                .append(renderJoinCondition(join, context));
         }
 
         if (!query.arrayJoins().isEmpty()) {
             sql.append(lineBreak).append("ARRAY JOIN").append(lineBreak);
             appendExpressionsPretty(sql, query.arrayJoins(), context, lineBreak);
-        }
-        if (query.sampleRatio() != null) {
-            sql.append(lineBreak).append("SAMPLE ").append(context.addParameter(query.sampleRatio()));
         }
         if (query.prewhere() != null) {
             sql.append(lineBreak).append("PREWHERE ").append(query.prewhere().render(context));

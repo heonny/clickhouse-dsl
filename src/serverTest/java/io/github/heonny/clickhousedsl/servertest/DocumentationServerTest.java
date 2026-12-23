@@ -6,12 +6,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.heonny.clickhousedsl.model.Query;
 import io.github.heonny.clickhousedsl.model.RenderedQuery;
-import io.github.heonny.clickhousedsl.model.Table;
-import io.github.heonny.clickhousedsl.render.ClickHouseRenderer;
+import io.github.heonny.clickhousedsl.render.RenderOptions;
 import io.github.heonny.clickhousedsl.servertest.support.DocumentationSnippets;
-import io.github.heonny.clickhousedsl.servertest.support.KnownDefect;
 import io.github.heonny.clickhousedsl.servertest.support.ServerTest;
 import io.github.heonny.clickhousedsl.servertest.support.TestDatabase;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -30,11 +30,12 @@ class DocumentationServerTest {
     private static final String DYNAMIC_FILTER_EXAMPLE = ".whereIfPresent(allOf(";
     private static final String DEBUG_SQL_EXAMPLE = "rendered.debugSql()";
     private static final String PRETTY_EXAMPLE = "RenderOptions.pretty()";
+    private static final String FAR_FUTURE_EXAMPLE = "function(\"greatest\"";
     private static final String TRUST_BOUNDARY_EXAMPLE = "switch (requestedSort)";
 
     private static final List<String> EXAMPLES = List.of(
         JDBC_EXAMPLE, JDBC_TEMPLATE_EXAMPLE, QUICK_EXAMPLE, DYNAMIC_FILTER_EXAMPLE, DEBUG_SQL_EXAMPLE, PRETTY_EXAMPLE,
-        TRUST_BOUNDARY_EXAMPLE
+        TRUST_BOUNDARY_EXAMPLE, FAR_FUTURE_EXAMPLE
     );
 
     private static final String ALICE_QUERY = """
@@ -76,42 +77,22 @@ class DocumentationServerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"README.md", "README.en.md"})
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "The documented query orders its windows by u.age, which is not grouped")
     void quickExample(String document, TestDatabase db) throws Exception {
-        createQuickExampleTables(db);
+        db.table("analytics.users", "id UInt64, country String, age UInt8, tags Array(String)", "ReplacingMergeTree ORDER BY id")
+            .insert("(1, 'KR', 17, ['old'])", "(2, 'KR', 40, ['b', 'c'])", "(3, 'US', 17, ['a'])", "(4, 'US', 50, ['b'])")
+            .insert("(1, 'KR', 30, ['a', 'b'])");
+        db.table("analytics.events", "user_id UInt64, duration_ms UInt64")
+            .insert("(1, 100)", "(1, 200)", "(2, 1000)", "(3, 9)", "(3, 9)", "(4, 5)", "(4, 6)");
+        String markdown = Files.readString(Path.of(document));
 
-        for (Object query : run(List.of(document), QUICK_EXAMPLE, "", "query", db)) {
-            assertAliceWithFourRows(db.fetch(renderValidatedQuery((Query) query)));
+        for (Object result : run(List.of(document), QUICK_EXAMPLE, "", "query", db)) {
+            Query query = (Query) result;
+            RenderedQuery pretty = renderValidatedQuery(query, RenderOptions.pretty());
+
+            assertThat(markdown).contains("```sql\n" + pretty.sql() + "\n```", "`" + pretty.parameters() + "`");
+            // Tag c has one event, and user 3 is not an adult.
+            db.assertRowsInOrder(query, row("KR", "b", 3, 1300, 1), row("KR", "a", 2, 300, 2), row("US", "b", 2, 11, 1));
         }
-    }
-
-    @Test
-    @KnownDefect(code = 62, message = "(AS): AS `u`", reason = "Table renders FINAL before the alias")
-    void quickExampleWithoutValidation(TestDatabase db) {
-        createQuickExampleTables(db);
-        Table users = Table.of("analytics.users").as("u").finalTable();
-        Table events = Table.of("analytics.events").as("e");
-        var userName = users.column("name", String.class);
-        var age = users.column("age", Integer.class);
-
-        Query query = select(
-                userName,
-                count(),
-                rowNumber(window().partitionBy(userName).orderBy(age.desc())),
-                sum(users.column("score", Integer.class)).over(window().partitionBy(userName).orderBy(age.asc()))
-            )
-            .from(users)
-            .innerJoin(events).on(users.column("id", Long.class), events.column("user_id", Long.class))
-            .arrayJoin(users.arrayColumn("tags", String.class))
-            .prewhere(age.gt(18))
-            .where(userName.eq("alice"))
-            .groupBy(userName)
-            .having(count().gt(param(1L, Long.class)))
-            .limit(100)
-            .settings(maxThreads(4), maxMemoryUsage(268_435_456L), useUncompressedCache(true))
-            .build();
-
-        assertAliceWithFourRows(db.fetch(new ClickHouseRenderer().render(query)));
     }
 
     @Test
@@ -154,6 +135,21 @@ class DocumentationServerTest {
     }
 
     @Test
+    void farFutureExample(TestDatabase db) throws Exception {
+        db.table("plans", "id UInt8, expires_at DateTime64(3)").insert("(1, '2299-12-31 00:00:00')", "(2, '2026-01-01 00:00:00')");
+        String declarations = """
+            Table plans = Table.of("plans");
+            var expiresAt = plans.column("expires_at", java.time.LocalDateTime.class);
+            """;
+        String query = """
+            select(plans.column("id", Integer.class), function("toString", String.class, openEnded)).from(plans).build()""";
+
+        for (Object result : runAll(FAR_FUTURE_EXAMPLE, declarations, query, db)) {
+            db.assertRows((Query) result, row(1, "2299-12-31 00:00:00.000"), row(2, "2026-04-01 11:00:00.000"));
+        }
+    }
+
+    @Test
     void trustBoundaryExample(TestDatabase db) throws Exception {
         db.table("user_sessions", "session_id String, country String, duration_ms UInt64")
             .insert("('a', 'KR', 2000)", "('b', 'KR', 3500)", "('c', 'US', 4000)");
@@ -165,18 +161,6 @@ class DocumentationServerTest {
         for (Object query : runAll(TRUST_BOUNDARY_EXAMPLE, country + "String requestedSort = \"session\";", "query", db)) {
             db.assertRowsInOrder((Query) query, row("a", 2.0), row("b", 3.5));
         }
-    }
-
-    /** The window columns have no defined value, because the example reads ungrouped columns in a grouped query. */
-    private static void assertAliceWithFourRows(List<List<Object>> rows) {
-        assertThat(rows).singleElement().satisfies(columns -> assertThat(columns.subList(0, 2)).isEqualTo(row("alice", 4)));
-    }
-
-    private static void createQuickExampleTables(TestDatabase db) {
-        db.table("analytics.users", "id UInt64, name String, age UInt8, score UInt32, tags Array(String)", "ReplacingMergeTree ORDER BY id")
-            .insert("(1, 'alice', 30, 10, ['a', 'b'])", "(2, 'bob', 40, 99, ['c'])")
-            .insert("(1, 'alice', 30, 20, ['a', 'b'])");
-        db.table("analytics.events", "user_id UInt64").insert("(1)", "(1)", "(2)");
     }
 
     private static List<Object> runAll(String example, String declarations, String result, TestDatabase db) throws Exception {

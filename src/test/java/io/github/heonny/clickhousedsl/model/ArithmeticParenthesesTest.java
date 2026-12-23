@@ -72,9 +72,15 @@ class ArithmeticParenthesesTest {
     }
 
     @Test
-    void aliasedComparisonOperandIsParenthesizedWithItsAlias() {
-        assertThat(sql(A.eq(B.eq(C).as("s")))).isEqualTo("`e`.`a` = (`e`.`b` = `e`.`c` AS `s`)");
-        assertThat(sql(divide(A, B.eq(C).as("s")))).isEqualTo("(`e`.`a` / (`e`.`b` = `e`.`c` AS `s`))");
+    void aliasedOperandKeepsItsDefinitionInOnePairOfParentheses() {
+        var comparison = B.eq(C).as("s");
+
+        assertThat(sql(A.eq(comparison))).isEqualTo("`e`.`a` = (`e`.`b` = `e`.`c` AS `s`)");
+        assertThat(sql(comparison.eq(A))).isEqualTo("(`e`.`b` = `e`.`c` AS `s`) = `e`.`a`");
+        assertThat(sql(divide(X.as("n"), X))).isEqualTo("((`e`.`x` AS `n`) / `e`.`x`)");
+        assertThat(sql(Expressions.and(comparison, A))).isEqualTo("((`e`.`b` = `e`.`c` AS `s`) AND `e`.`a`)");
+        assertThat(sql(Expressions.function("abs", Long.class, X.as("n")))).isEqualTo("abs(`e`.`x` AS `n`)");
+        assertThat(sql(X.as("n").as("m"))).isEqualTo("`e`.`x` AS `m`");
     }
 
     private static Expression<Long> arithmetic(Expression<?> left, String operator, Expression<?> right) {
