@@ -13,8 +13,10 @@ public final class ParameterExpression<T> implements Expression<T> {
     private final Class<T> type;
 
     ParameterExpression(T value, Class<T> type) {
-        this.value = value;
         this.type = Objects.requireNonNull(type, "type");
+        // Fails at the call site; rendering checks again because containers can change in between.
+        RenderContext.copyBindable(value);
+        this.value = value;
     }
 
     /**

@@ -160,8 +160,7 @@ class LiteralExpressionSecurityTest {
             },
             Instant.EPOCH,
             new UUID(0, 0),
-            TimeUnit.SECONDS,
-            List.of(1)
+            TimeUnit.SECONDS
         );
     }
 
