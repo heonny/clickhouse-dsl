@@ -36,9 +36,11 @@
 <dependency>
     <groupId>io.github.heonny</groupId>
     <artifactId>clickhouse-dsl</artifactId>
-    <version>0.1.6</version>
+    <version>0.2.0</version>
 </dependency>
 ```
+
+0.1.6에서 올린다면 쿼리 결과가 달라지는 항목이 있으니 [업그레이드 안내](./docs/guide.md#upgrading-from-016)를 먼저 확인해 주세요.
 
 `clickhouse-dsl`은 ClickHouse 쿼리를 Java 코드에서 더 안전하고 읽기 좋게 만들기 위한 typed Query DSL입니다.
 
@@ -60,7 +62,7 @@ Gradle:
 
 ```gradle
 dependencies {
-    implementation("io.github.heonny:clickhouse-dsl:0.1.6")
+    implementation("io.github.heonny:clickhouse-dsl:0.2.0")
 }
 ```
 
@@ -70,7 +72,7 @@ Maven:
 <dependency>
     <groupId>io.github.heonny</groupId>
     <artifactId>clickhouse-dsl</artifactId>
-    <version>0.1.6</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 

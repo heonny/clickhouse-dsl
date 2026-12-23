@@ -67,7 +67,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "toDateTime64(?, 9)", reason = "Merge the value and executor change first")
     void wallClockTimeMeansTheSameAsParameterAndLiteral(TestDatabase db) {
         LocalDateTime noon = LocalDateTime.of(2026, 4, 1, 12, 0, 0, 500_000_000);
         Query parameter = select(function("toString", String.class, param(noon, LocalDateTime.class))).from(T).limit(1).build();
@@ -80,7 +79,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "Expecting code to raise a throwable", reason = "Merge the value and executor change first")
     void numbersAndTimesThatWouldChangeAreRejected() {
         assertThatThrownBy(() -> param(new BigDecimal("12345678901234567.89"), BigDecimal.class)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> literal(new BigInteger("18446744073709551617"), BigInteger.class)).isInstanceOf(IllegalArgumentException.class);
@@ -94,7 +92,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "hasJoin", reason = "Merge the value and executor change first")
     void explainFlagsIgnoreNames() {
         ExplainSummary summary = analyze(ExplainType.PLAN, "Expression\n  ArrayJoin (ARRAY JOIN)\n    ReadFromMergeTree (default.join_log)").summary();
 
@@ -117,7 +114,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "elements not found", reason = "Merge the value and executor change first")
     void wallClockTimeAgainstAColumnInAnotherZone(TestDatabase db) {
         db.table("events", "id UInt8, at DateTime('Asia/Seoul')").insert("(1, '2026-04-01 11:00:00')", "(2, '2026-04-01 20:00:00')");
         Table events = Table.of("events");
@@ -132,7 +128,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "toDateTime64('2026-04-01 11:00:00', 9)", reason = "Merge the value and executor change first")
     void debugSqlShowsTheValueThatIsSent() {
         LocalDateTime wallClock = LocalDateTime.of(2026, 4, 1, 11, 0);
         assertThat(debugValue(wallClock)).isEqualTo("toDateTime64('2026-04-01 11:00:00', 9)");
@@ -149,7 +144,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "Expecting code to raise a throwable", reason = "Merge the value and executor change first")
     void executorPassesJdbcEscapesToTheServer(TestDatabase db) {
         JdbcRenderedQueryExecutor executor = new JdbcRenderedQueryExecutor(db.dataSource());
         for (String expression : List.of("{fn upper(status)}", "{d '2026-04-01'}", "{ts '2026-04-01 11:00:00'}")) {
@@ -215,7 +209,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "Expecting code to raise a throwable", reason = "Merge the value and executor change first")
     void containerLimits() {
         List<Integer> million = Collections.nCopies(1_000_000, 1);
         assertThatCode(() -> param(million, List.class)).doesNotThrowAnyException();
@@ -299,7 +292,6 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "Expecting code to raise a throwable", reason = "Merge the validation and builder change first")
     void clausesAfterAUnionAreRejected(TestDatabase db) {
         Query other = select(V).from(T).build();
 
@@ -318,19 +310,16 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "NESTED_AGGREGATE", reason = "Merge the validation and builder change first")
     void nestedAggregateIsRejected() {
         assertThat(codes(select(sum(count())).from(T).build())).containsExactly("NESTED_AGGREGATE");
     }
 
     @Test
-    @KnownDefect(message = "ALIAS_REDEFINED", reason = "Merge the validation and builder change first")
     void oneAliasForTwoExpressionsIsRejected() {
         assertThat(codes(select(V.as("x"), STATUS.as("x")).from(T).build())).containsExactly("ALIAS_REDEFINED");
     }
 
     @Test
-    @KnownDefect(message = "CTE_SETTING_NOT_APPLIED", reason = "Merge the validation and builder change first")
     void resourceLimitInsideACteIsRejected(TestDatabase db) {
         Table c = Table.of("c");
         Query limited = select(V.as("v")).from(T).settings(maxMemoryUsage(268_435_456L)).build();
@@ -341,14 +330,12 @@ class UpgradeGuideServerTest {
     }
 
     @Test
-    @KnownDefect(message = "HAVING_REQUIRES_GROUP_BY", reason = "Merge the validation and builder change first")
     void havingWithoutGroupBy(TestDatabase db) {
         db.assertRows(select(count()).from(T).groupBy().having(count().gt(1L)).build(), row(2));
         db.assertRows(select(count()).from(T).groupBy().having(count().gt(5L)).build());
     }
 
     @Test
-    @KnownDefect(message = "Expecting actual throwable to be an instance of", reason = "Merge the value and executor change first")
     void executorChecksParametersOfAHandwrittenQuery(TestDatabase db) {
         RenderedQuery handwritten = new RenderedQuery("SELECT v FROM t WHERE status = ?", List.of(Status.ACTIVE));
 

@@ -145,7 +145,6 @@ class RenderedClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation does not register an alias nested inside a selected function")
     void aliasInsideASelectedFunctionPassesValidation(TestDatabase db) {
         db.assertRows(groupedByNestedAlias(), row("A", 2), row("B", 1));
     }

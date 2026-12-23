@@ -14,6 +14,8 @@
 - [`../build.gradle`](../build.gradle)의 `version` 값이 release 버전으로 설정되어 있음
 - README와 외부에 노출되는 버전 정보가 release 버전 기준으로 정리되어 있음
 - 작업 트리가 정리되어 있음
+- Docker가 실행 중임. `./gradlew check`가 `serverTest`를 포함하고, 이 테스트는 Testcontainers로 ClickHouse를 띄움
+- GitHub의 `maven-central` environment가 만들어져 있고 필수 리뷰어가 지정되어 있음. 없는 상태에서 tag를 push하면 GitHub가 보호 규칙 없는 environment를 자동으로 만들어 승인 없이 배포함
 
 ## 릴리즈 전 점검
 
@@ -24,7 +26,7 @@
 
 확인할 것:
 
-- 테스트 통과
+- 단위 테스트와 서버 테스트 통과. 출력의 `serverTest:` 줄에서 known defects와 failed가 0인지 확인
 - Javadoc 생성 성공
 - jacoco coverage 기준 통과
 - [`../build.gradle`](../build.gradle)의 버전과 README의 dependency 예시가 현재 release 버전과 일치
@@ -34,17 +36,17 @@
 
 ## 릴리즈 절차
 
-예시 버전이 `0.1.6` 인 경우:
+예시 버전이 `0.2.0` 인 경우:
 
 ```bash
 git checkout main
 git pull --ff-only origin main
 ```
 
-[`../build.gradle`](../build.gradle)의 버전을 `0.1.6`로 올린 뒤:
+[`../build.gradle`](../build.gradle)의 버전을 `0.2.0`로 올린 뒤:
 
 ```bash
-rg -n "0\\.1\\.5|0\\.1\\.6" README.md README.en.md docs build.gradle .github
+rg -n "0\\.1\\.6|0\\.2\\.0" README.md README.en.md docs build.gradle .github
 ```
 
 위 검색 결과를 보고 아래를 모두 확인한다.
@@ -57,10 +59,10 @@ rg -n "0\\.1\\.5|0\\.1\\.6" README.md README.en.md docs build.gradle .github
 ./gradlew clean check
 ./gradlew publishToMavenLocal
 git add build.gradle README.md README.en.md docs
-git commit -m "chore: 0.1.6 릴리즈 준비"
-git tag v0.1.6
+git commit -m "chore: 0.2.0 릴리즈 준비"
+git tag v0.2.0
 git push origin main
-git push origin v0.1.6
+git push origin v0.2.0
 ```
 
 주의:

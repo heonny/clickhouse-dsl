@@ -36,9 +36,11 @@
 <dependency>
     <groupId>io.github.heonny</groupId>
     <artifactId>clickhouse-dsl</artifactId>
-    <version>0.1.6</version>
+    <version>0.2.0</version>
 </dependency>
 ```
+
+Upgrading from 0.1.6 changes the results of some queries. Read the [upgrade guide](./docs/guide.md#upgrading-from-016) first. The guide is written in Korean.
 
 `clickhouse-dsl` is a typed Query DSL for building ClickHouse queries more safely and readably from Java code.
 
@@ -60,7 +62,7 @@ Gradle:
 
 ```gradle
 dependencies {
-    implementation("io.github.heonny:clickhouse-dsl:0.1.6")
+    implementation("io.github.heonny:clickhouse-dsl:0.2.0")
 }
 ```
 
@@ -70,7 +72,7 @@ Maven:
 <dependency>
     <groupId>io.github.heonny</groupId>
     <artifactId>clickhouse-dsl</artifactId>
-    <version>0.1.6</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
