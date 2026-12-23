@@ -35,7 +35,7 @@ class WindowFunctionSamplesTest {
         RenderedQuery rendered = renderer.render(query);
 
         assertThat(rendered.sql()).isEqualTo(
-            "SELECT `s`.`user_id`, rowNumber() OVER (PARTITION BY `s`.`user_id` ORDER BY `s`.`started_at` DESC) AS `sessionRank`, " +
+            "SELECT `s`.`user_id`, row_number() OVER (PARTITION BY `s`.`user_id` ORDER BY `s`.`started_at` DESC) AS `sessionRank`, " +
                 "sum(`s`.`duration_ms`) OVER (PARTITION BY `s`.`user_id` ORDER BY `s`.`started_at` ASC) AS `runningDuration` " +
                 "FROM `user_sessions` AS `s`"
         );

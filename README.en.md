@@ -111,6 +111,7 @@ RenderedQuery rendered = renderValidatedQuery(query);
 
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(rendered.sql())) {
+    statement.setEscapeProcessing(false);
     for (int index = 0; index < rendered.parameters().size(); index++) {
         statement.setObject(index + 1, rendered.parameters().get(index));
     }
@@ -131,6 +132,8 @@ jdbcTemplate.query(
 ```
 
 The MyBatis story is the same in shorter form: render in the DSL layer, then hand `sql()` plus `parameters()` to your existing mapper/provider boundary.
+
+When you execute the SQL yourself, call `statement.setEscapeProcessing(false)` after `prepareStatement`. The reason is in [`docs/guide.md`](./docs/guide.md#execution-boundary).
 
 Examples beyond Quick Start, including execution patterns, dynamic filters, and debug/pretty rendering, live in [`docs/guide.md`](./docs/guide.md).
 
@@ -189,7 +192,7 @@ For production code, prefer this flow:
 2. Call `validateOrThrow(query)` or use a `renderValidated*` path.
 3. Pass the rendered SQL and ordered parameters to your existing execution layer.
 
-Execution examples, dynamic filter helpers, `debugSql()`, and `RenderOptions.pretty()` are documented in [`docs/guide.md`](./docs/guide.md).
+Execution examples, dynamic filter helpers, `debugSql()`, `maskedDebugSql()`, and `RenderOptions.pretty()` are documented in [`docs/guide.md`](./docs/guide.md).
 
 Avoid:
 
@@ -219,6 +222,8 @@ What matters most here:
 
 ## Quick Example
 
+This query counts events from adult users per user tag and ranks the tags within each country by event count. An event from a user with several tags counts once per tag, and tags with a single event are left out.
+
 ```java
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.*;
 
@@ -230,25 +235,30 @@ Table users = Table.of("analytics.users").as("u").finalTable();
 Table events = Table.of("analytics.events").as("e");
 
 var userId = users.column("id", Long.class);
-var userName = users.column("name", String.class);
+var country = users.column("country", String.class);
 var age = users.column("age", Integer.class);
-var score = users.column("score", Integer.class);
 var tags = users.arrayColumn("tags", String.class);
 var eventUserId = events.column("user_id", Long.class);
+var duration = events.column("duration_ms", Long.class);
+
+var tag = ref("tag", String.class);
+var eventCount = ref("event_count", Long.class);
+var tagRank = ref("tag_rank", Long.class);
 
 Query query = select(
-        userName,
-        count(),
-        rowNumber(window().partitionBy(userName).orderBy(age.desc())),
-        sum(score).over(window().partitionBy(userName).orderBy(age.asc()))
+        country,
+        tag,
+        count().as("event_count"),
+        sum(duration).as("total_duration_ms"),
+        rowNumber(window().partitionBy(country).orderBy(eventCount.desc(), tag.asc())).as("tag_rank")
     )
     .from(users)
     .innerJoin(events).on(userId, eventUserId)
-    .arrayJoin(tags)
-    .prewhere(age.gt(18))
-    .where(userName.eq("alice"))
-    .groupBy(userName)
-    .having(count().gt(param(1L, Long.class)))
+    .arrayJoin(tags.as("tag"))
+    .where(age.gte(18))
+    .groupBy(country, tag)
+    .having(eventCount.gt(1L))
+    .orderBy(country.asc(), tagRank.asc())
     .limit(100)
     .settings(maxThreads(4), maxMemoryUsage(268_435_456L), useUncompressedCache(true))
     .build();
@@ -256,7 +266,37 @@ Query query = select(
 RenderedQuery rendered = renderValidatedQuery(query);
 ```
 
-This example's rendered SQL, dynamic filter helpers, and debug/pretty render follow-ups are documented in [`docs/guide.md`](./docs/guide.md).
+`render(query, RenderOptions.pretty())` prints the SQL below. `rendered.sql()` returns the same SQL on one line.
+
+```sql
+SELECT
+  `u`.`country`,
+  `tag`,
+  count() AS `event_count`,
+  sum(`e`.`duration_ms`) AS `total_duration_ms`,
+  row_number() OVER (PARTITION BY `u`.`country` ORDER BY `event_count` DESC, `tag` ASC) AS `tag_rank`
+FROM `analytics`.`users` AS `u` FINAL
+INNER JOIN `analytics`.`events` AS `e` ON `u`.`id` = `e`.`user_id`
+ARRAY JOIN
+  `u`.`tags` AS `tag`
+WHERE `u`.`age` >= ?
+GROUP BY
+  `u`.`country`,
+  `tag`
+HAVING `event_count` > ?
+ORDER BY
+  `u`.`country` ASC,
+  `tag_rank` ASC
+LIMIT ?
+SETTINGS
+  `max_threads` = ?,
+  `max_memory_usage` = ?,
+  `use_uncompressed_cache` = ?
+```
+
+Each `?` binds the next value of `rendered.parameters()`, which is `[18, 1, 100, 4, 268435456, 1]`.
+
+Dynamic filter helpers, debug/pretty rendering, and more execution examples are documented in [`docs/guide.md`](./docs/guide.md).
 
 ## More Examples
 
@@ -274,10 +314,11 @@ Pass external input only through `param(...)`, and use developer-defined constan
 | Table, column, alias, and setting names | Inserted in backticks after an identifier format check | Developer-defined constants |
 
 - Comparison methods that take a value directly, such as `column.eq(value)`, use `param(...)` internally.
-- `literal(...)` accepts strings, characters, booleans, integer and floating-point types, `BigDecimal`, `BigInteger`, `LocalDate`, and `LocalDateTime`. It rejects any other type with `IllegalArgumentException`.
+- `literal(...)` accepts strings, characters, booleans, integer and floating-point types, `BigDecimal`, `BigInteger`, `Year`, `LocalDate`, `LocalDateTime`, and a `List` or `Set` of those values. It rejects any other type with `IllegalArgumentException`. For a `BigDecimal` with more than 15 significant digits or an integer beyond 64 bits, give the type with `decimal(...)`, `int256(...)`, or `uint256(...)`. The exact rule is in [`docs/guide.md`](./docs/guide.md#exact-numbers).
 - Function names must match `[A-Za-z_][A-Za-z0-9_]*`.
 - Name checks cover the format only. They do not decide whether a table or function may be used, so if external input has to select a name, map it to predefined constants.
 - `ClickHouseDsl` has no method that accepts a raw SQL fragment. If you implement `Expression` yourself, however, the string returned by `render(...)` enters the SQL unchecked, so bind external input with `RenderContext.addParameter(...)`.
+- `new RenderedQuery(sql, parameters)` is a trusted path. The SQL string goes to the execution layer unchecked, so build `sql` only from developer-defined text and pass external input through `parameters`.
 
 For an example that selects a sort column from external input, see [`docs/guide.md`](./docs/guide.md#security). If you find a vulnerability, report it through the channel in [`SECURITY.md`](./SECURITY.md) instead of a public issue.
 

@@ -322,7 +322,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(>): > 20", reason = "An aliased expression used as an operand renders its AS clause")
     void filtersByAliasedExpression(TestDatabase db) {
         var amount = V.as("amount");
 

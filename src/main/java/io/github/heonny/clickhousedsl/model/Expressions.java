@@ -168,13 +168,13 @@ public final class Expressions {
     }
 
     /**
-     * Creates {@code rowNumber() OVER (...)}.
+     * Creates {@code row_number() OVER (...)}.
      *
      * @param windowSpec window specification
      * @return window function expression
      */
     public static WindowFunctionExpression<Long> rowNumber(WindowSpec windowSpec) {
-        return new WindowFunctionExpression<>(context -> "rowNumber()", windowSpec, Long.class);
+        return new WindowFunctionExpression<>(context -> "row_number()", windowSpec, Long.class);
     }
 
     /**

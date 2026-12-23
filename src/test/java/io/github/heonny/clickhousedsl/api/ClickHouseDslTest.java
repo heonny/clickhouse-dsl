@@ -54,9 +54,9 @@ class ClickHouseDslTest {
         RenderedQuery rendered = renderer.render(query);
 
         assertThat(rendered.sql()).isEqualTo(
-            "SELECT `u`.`name`, count() FROM `analytics`.`users` FINAL AS `u` " +
+            "SELECT `u`.`name`, count() FROM `analytics`.`users` AS `u` FINAL SAMPLE ? " +
                 "INNER JOIN `analytics`.`events` AS `e` ON `u`.`id` = `e`.`user_id` " +
-                "ARRAY JOIN `u`.`tags` SAMPLE ? PREWHERE `u`.`age` > ? WHERE `u`.`name` = ? " +
+                "ARRAY JOIN `u`.`tags` PREWHERE `u`.`age` > ? WHERE `u`.`name` = ? " +
                 "GROUP BY `u`.`name` HAVING count() > ? ORDER BY `u`.`name` ASC LIMIT ? " +
                 "SETTINGS `max_threads` = ?, `max_memory_usage` = ?, `use_uncompressed_cache` = ?"
         );
@@ -632,7 +632,7 @@ class ClickHouseDslTest {
         RenderedQuery rendered = renderer.render(query);
 
         assertThat(rendered.sql()).isEqualTo(
-            "SELECT `u`.`name`, rowNumber() OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` DESC), " +
+            "SELECT `u`.`name`, row_number() OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` DESC), " +
                 "sum(`u`.`score`) OVER (PARTITION BY `u`.`name` ORDER BY `u`.`age` ASC) FROM `users` AS `u`"
         );
         assertThat(rendered.parameters()).isEmpty();

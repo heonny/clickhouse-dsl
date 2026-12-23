@@ -3,7 +3,13 @@ package io.github.heonny.clickhousedsl.model;
 import java.util.Objects;
 
 /**
- * Projection wrapper that renders an expression with an alias.
+ * Expression with an alias.
+ *
+ * <p>Renders {@code expression AS alias} at every use. ClickHouse accepts repeated definitions of the
+ * same expression and evaluates them once, and the alias is visible in the whole query wherever it is
+ * defined. Repeating the definition instead of the bare name keeps the meaning when a column has the
+ * same name, because the server option {@code prefer_column_name_to_alias} makes such a name read the
+ * column. Use {@link Expressions#ref(String, Class)} to read the alias by name.
  *
  * @param <T> delegate expression type
  */
@@ -48,7 +54,17 @@ public final class AliasedExpression<T> implements Expression<T> {
 
     @Override
     public String render(RenderContext context) {
-        return delegate.render(context) + " AS " + alias.sql();
+        Expression<?> expression = delegate;
+        // ClickHouse keeps only the outermost alias of an expression.
+        while (expression instanceof AliasedExpression<?> aliased) {
+            expression = aliased.delegate;
+        }
+        return expression.render(context) + " AS " + alias.sql();
+    }
+
+    /** Adds the parentheses that an alias definition needs as an operand of an infix operator. */
+    static String asOperand(Expression<?> operand, String sql) {
+        return operand instanceof AliasedExpression<?> ? "(" + sql + ")" : sql;
     }
 
     @Override

@@ -133,12 +133,12 @@ public final class Table {
      */
     public String renderFromClause() {
         StringBuilder builder = new StringBuilder(name.sql());
-        // FINAL must appear before the alias in ClickHouse's FROM clause.
-        if (finalModifier) {
-            builder.append(" FINAL");
-        }
         if (alias != null) {
             builder.append(" AS ").append(alias.sql());
+        }
+        // ClickHouse accepts FINAL only after the alias.
+        if (finalModifier) {
+            builder.append(" FINAL");
         }
         return builder.toString();
     }
