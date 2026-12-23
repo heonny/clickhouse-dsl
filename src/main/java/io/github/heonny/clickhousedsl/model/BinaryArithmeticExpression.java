@@ -40,7 +40,10 @@ public final class BinaryArithmeticExpression<T> implements Expression<T> {
 
     @Override
     public String render(RenderContext context) {
-        return left.render(context) + " " + operator.sql() + " " + right.render(context);
+        // Parentheses preserve explicit arithmetic grouping across nested expressions.
+        return "(" + ComparisonExpression.renderOperand(left, context)
+            + " " + operator.sql() + " "
+            + ComparisonExpression.renderOperand(right, context) + ")";
     }
 
     @Override
