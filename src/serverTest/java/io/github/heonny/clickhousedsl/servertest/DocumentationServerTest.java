@@ -30,9 +30,11 @@ class DocumentationServerTest {
     private static final String DYNAMIC_FILTER_EXAMPLE = ".whereIfPresent(allOf(";
     private static final String DEBUG_SQL_EXAMPLE = "rendered.debugSql()";
     private static final String PRETTY_EXAMPLE = "RenderOptions.pretty()";
+    private static final String TRUST_BOUNDARY_EXAMPLE = "switch (requestedSort)";
 
     private static final List<String> EXAMPLES = List.of(
-        JDBC_EXAMPLE, JDBC_TEMPLATE_EXAMPLE, QUICK_EXAMPLE, DYNAMIC_FILTER_EXAMPLE, DEBUG_SQL_EXAMPLE, PRETTY_EXAMPLE
+        JDBC_EXAMPLE, JDBC_TEMPLATE_EXAMPLE, QUICK_EXAMPLE, DYNAMIC_FILTER_EXAMPLE, DEBUG_SQL_EXAMPLE, PRETTY_EXAMPLE,
+        TRUST_BOUNDARY_EXAMPLE
     );
 
     private static final String ALICE_QUERY = """
@@ -148,6 +150,20 @@ class DocumentationServerTest {
 
         for (Object sql : runAll(PRETTY_EXAMPLE, ALICE_QUERY, "prettySql", db)) {
             db.assertRows(new RenderedQuery((String) sql, List.of("alice")), row("alice"));
+        }
+    }
+
+    @Test
+    void trustBoundaryExample(TestDatabase db) throws Exception {
+        db.table("user_sessions", "session_id String, country String, duration_ms UInt64")
+            .insert("('a', 'KR', 2000)", "('b', 'KR', 3500)", "('c', 'US', 4000)");
+        String country = "String requestedCountry = \"KR\";";
+
+        for (Object query : runAll(TRUST_BOUNDARY_EXAMPLE, country + "String requestedSort = \"duration\";", "query", db)) {
+            db.assertRowsInOrder((Query) query, row("b", 3.5), row("a", 2.0));
+        }
+        for (Object query : runAll(TRUST_BOUNDARY_EXAMPLE, country + "String requestedSort = \"session\";", "query", db)) {
+            db.assertRowsInOrder((Query) query, row("a", 2.0), row("b", 3.5));
         }
     }
 

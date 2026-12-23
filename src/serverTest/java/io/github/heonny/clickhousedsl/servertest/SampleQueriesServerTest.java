@@ -128,7 +128,6 @@ class SampleQueriesServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: grouping by a selection alias")
     void errorSummarySampleWithValidation(TestDatabase db) {
         createAppErrors(db);
 

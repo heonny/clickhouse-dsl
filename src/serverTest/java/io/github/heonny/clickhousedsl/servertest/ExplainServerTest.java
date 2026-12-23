@@ -58,6 +58,21 @@ class ExplainServerTest {
     }
 
     @Test
+    void validatedExplainKeepsParameters(TestDatabase db) {
+        RenderedQuery rendered = renderValidatedExplainQuery(explain(ExplainType.PLAN, QUERY));
+
+        assertThat(rendered.parameters()).isNotEmpty();
+        assertThat(db.fetch(rendered)).isNotEmpty();
+    }
+
+    @Test
+    void validatedExplainStringWithoutParameters(TestDatabase db) {
+        String sql = renderValidatedExplain(explain(ExplainType.SYNTAX, select(ID).from(T).build()));
+
+        assertThat(db.fetch(new RenderedQuery(sql, List.of()))).isNotEmpty();
+    }
+
+    @Test
     void analyzerReadsAggregationAndSortingFromPlan(TestDatabase db) {
         var summary = analyze(ExplainType.PLAN, explainOutput(ExplainType.PLAN, db)).summary();
 

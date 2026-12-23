@@ -153,7 +153,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: equal references are not recognized")
     void arrayJoinWithAlias(TestDatabase db) {
         assertRowsWithAndWithoutValidation(
             db,
@@ -206,13 +205,11 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: an aliased group key")
     void groupByAliasedSelection(TestDatabase db) {
         assertRowsWithAndWithoutValidation(db, select(GRP.as("g"), count()).from(I).groupBy(GRP).build(), row("a", 3), row("b", 1));
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: grouping by a selection alias")
     void groupByAliasReference(TestDatabase db) {
         assertRowsWithAndWithoutValidation(db, select(GRP.as("g"), count()).from(I).groupBy(ref("g", String.class)).build(), row("a", 3), row("b", 1));
     }
@@ -225,19 +222,16 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: a literal selection")
     void groupedQueryWithLiteralSelection(TestDatabase db) {
         assertRowsWithAndWithoutValidation(db, select(GRP, literal(1, Integer.class), count()).from(I).groupBy(GRP).build(), row("a", 1, 3), row("b", 1, 1));
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: a function of a group key")
     void groupedQueryWithFunctionOfGroupKey(TestDatabase db) {
         assertRowsWithAndWithoutValidation(db, select(function("upper", String.class, GRP), count()).from(I).groupBy(GRP).build(), row("A", 3), row("B", 1));
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: a function over an aggregate")
     void functionOverAggregateInGroupedQuery(TestDatabase db) {
         assertRowsWithAndWithoutValidation(
             db,
@@ -247,7 +241,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[HAVING_EXPRESSION_NOT_GROUPED]", reason = "Validation rejects HAVING on an aggregate alias that the server accepts")
     void havingByAliasReference(TestDatabase db) {
         assertRowsWithAndWithoutValidation(
             db,
@@ -279,7 +272,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[GROUP_BY_MISMATCH]", reason = "Validation rejects a grouped query that the server accepts: a window function")
     void windowOverGroupedQuery(TestDatabase db) {
         assertRowsWithAndWithoutValidation(
             db,
@@ -307,7 +299,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 60, message = "Unknown table expression identifier 'inner_items'", reason = "WITH of a CTE query is dropped")
     void cteInsideCte(TestDatabase db) {
         Table inner = Table.of("inner_items");
         Table outer = Table.of("outer_items");
@@ -318,7 +309,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[[1]]", reason = "UNION ALL of a CTE query is dropped")
     void unionAllInsideCte(TestDatabase db) {
         Query both = select(ID.as("id")).from(I).where(ID.eq(2L)).unionAll(select(OWNER_ITEM).from(O).build()).build();
 
@@ -334,13 +324,11 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 558, message = "Expected ALL or DISTINCT after UNION", reason = "union renders UNION without DISTINCT")
     void unionDistinct(TestDatabase db) {
         db.assertRows(select(ID).from(I).union(select(OWNER_ITEM).from(O).build()).build(), row(1), row(2), row(3));
     }
 
     @Test
-    @KnownDefect(message = "could not find the following elements:\n  [[2]]", reason = "UNION ALL of a UNION branch is dropped")
     void unionAllInsideBranch(TestDatabase db) {
         Query branch = select(OWNER_ITEM).from(O).where(OWNER_ITEM.eq(1L)).unionAll(select(OWNER_ITEM).from(O).where(OWNER_ITEM.eq(2L)).build()).build();
 
@@ -348,7 +336,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(code = 60, message = "Unknown table expression identifier 'branch_ids'", reason = "WITH of a UNION branch is dropped")
     void cteInsideUnionBranch(TestDatabase db) {
         Table ids = Table.of("branch_ids");
         Query branch = select(ids.column("id", Long.class))
@@ -380,7 +367,6 @@ class ClauseServerTest {
     }
 
     @Test
-    @KnownDefect(message = "elements not expected:\n  [[0]]", reason = "SETTINGS apply to the first UNION ALL branch only")
     void settingsWithUnionAll(TestDatabase db) {
         var memory = function("getSetting", Long.class, literal("max_memory_usage", String.class));
         Query other = select(memory).from(O).limit(1).build();

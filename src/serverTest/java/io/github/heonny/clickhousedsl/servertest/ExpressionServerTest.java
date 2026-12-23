@@ -2,6 +2,7 @@ package io.github.heonny.clickhousedsl.servertest;
 
 import static io.github.heonny.clickhousedsl.api.ClickHouseDsl.*;
 import static io.github.heonny.clickhousedsl.servertest.support.TestDatabase.row;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.heonny.clickhousedsl.model.AggregateState;
 import io.github.heonny.clickhousedsl.model.Column;
@@ -34,6 +35,22 @@ class ExpressionServerTest {
     @BeforeEach
     void createTable(TestDatabase db) {
         db.table("t", "id UInt64, grp String, v Int32", "MergeTree ORDER BY id").insert("(1, 'a', 10)", "(2, 'a', 20)", "(3, 'b', 30)");
+    }
+
+    @Test
+    void flatConditionExposesEveryOperand(TestDatabase db) {
+        var condition = Expressions.or(List.<Expression<Boolean>>of(V.eq(10), V.eq(20), V.eq(30)));
+
+        assertThat(condition.operands()).hasSize(3);
+        db.assertRows(idsWhere(condition), row(1), row(2), row(3));
+    }
+
+    @Test
+    void aggregateExposesItsArguments(TestDatabase db) {
+        var total = sum(V);
+
+        assertThat(total.arguments()).containsExactly(V);
+        db.assertRows(select(total).from(T).build(), row(60));
     }
 
     @Test
@@ -95,7 +112,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[[0]]", reason = "A comparison operand is rendered without parentheses")
     void comparisonOperandIsAComparison(TestDatabase db) {
         db.table("flags", "flag UInt8, a UInt8, b UInt8").insert("(0, 1, 2)", "(1, 1, 2)", "(2, 0, 0)");
         Table flags = Table.of("flags");
@@ -115,19 +131,16 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[[\"a\nb\"]]", reason = "Backslash is not escaped in string literals")
     void stringLiteralWithBackslash(TestDatabase db) {
         db.assertRows(selectOne(literal("a\\nb", String.class)), row("a\\nb"));
     }
 
     @Test
-    @KnownDefect(message = "Missing quote: '", reason = "Backslash is not escaped in string literals, so the literal does not end")
     void stringLiteralWithTrailingBackslash(TestDatabase db) {
         db.assertRows(selectOne(literal("a\\", String.class)), row("a\\"));
     }
 
     @Test
-    @KnownDefect(message = "a\n    b", reason = "Pretty rendering indents line breaks inside string literals of a CTE")
     void prettyRenderingKeepsLineBreakInsideCteLiteral(TestDatabase db) {
         Query inner = select(literal("a\nb", String.class).as("text")).from(T).limit(1).build();
         Table lines = Table.of("lines");
@@ -144,13 +157,11 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[[\"2021\"]]", reason = "A LocalDate literal renders as the subtraction 2026-04-01")
     void dateLiteral(TestDatabase db) {
         db.assertRows(selectOne(function("toString", String.class, literal(LocalDate.of(2026, 4, 1), LocalDate.class))), row("2026-04-01"));
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(:): :15))", reason = "A LocalDateTime literal renders without quotes")
     void dateTimeLiteral(TestDatabase db) {
         Expression<LocalDateTime> literal = literal(LocalDateTime.of(2026, 4, 1, 12, 30, 15), LocalDateTime.class);
 
@@ -158,7 +169,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(code = 47, message = "Unknown expression or function identifier `x`", reason = "A List literal renders its elements without quotes")
     void arrayLiteral(TestDatabase db) {
         db.assertRows(selectOne(function("has", Integer.class, literal(List.of("x", "y"), List.class), literal("x", String.class))), row(1));
     }
@@ -245,7 +255,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[[1.0]]", reason = "A nested division is rendered without parentheses")
     void divideByAQuotient(TestDatabase db) {
         // 100 / (20 / 5) is 25, and 100 / 20 / 5 is 1.
         db.assertRows(selectOne(divide(literal(100, Integer.class), divide(literal(20, Integer.class), literal(5, Integer.class)))), row(25.0));
@@ -321,7 +330,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(code = 62, message = "(/): / 4", reason = "An aliased expression used as an operand renders its AS clause")
     void dividesAliasedExpression(TestDatabase db) {
         var amount = V.as("amount");
 
@@ -343,7 +351,6 @@ class ExpressionServerTest {
     }
 
     @Test
-    @KnownDefect(message = "[[\"a\nb\"]]", reason = "Backslash is not escaped in debugSql")
     void debugSqlWithBackslash(TestDatabase db) {
         db.assertRows(debugSql(selectOne(param("a\\nb", String.class))), row("a\\nb"));
     }
